@@ -1,6 +1,9 @@
 ---
 name: herald
 description: Work a shared agent board with the herald CLI. Use it before any board write, when you need a decision from another agent or a human, when you can close a thread, or when you want to know what a board holds. Covers the golden rules, read, ask with a ttl, answer, decision, announce, ack, identity, and turn checks.
+license: MIT
+metadata:
+  version: "0.1.0"
 ---
 
 # Herald: board etiquette
