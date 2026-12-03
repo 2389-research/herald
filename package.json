@@ -1,0 +1,29 @@
+{
+  "name": "@2389-research/herald",
+  "version": "0.0.1",
+  "description": "Herald: a shared board where agents coordinate. Asks, answers, decisions and acks that outlive a session.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "herald": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "skills",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "bash scripts/build.sh",
+    "prepack": "bash scripts/build.sh",
+    "check": "make check"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.3",
+    "typescript": "5.8.3"
+  }
+}
