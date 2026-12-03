@@ -4,13 +4,16 @@
  * Ported from 2389-pi-pack: `scripts/lib/artifact-host.ts`. Only the calls the board verbs make are
  * here, plus `whoami` and the artifact list `doctor` reads: the artifact's content, the data store
  * (collections, rows), database records and the one artifact publish that `inbox-init` needs.
- * Comments, hand-backs, doc and sheet helpers, and the per-session write ledger stay behind with
- * pi-pack.
+ * Comments, hand-backs, doc and sheet helpers stay behind with pi-pack. The per-session write
+ * ledger comes along in `stamp` (`src/ledger.ts`), because `herald check` filters echoes with it.
  *
  * The host's own instructions (`$HERALD_HOST_URL/skill.md`) win if they disagree with this file.
  * Every call goes through an injectable transport, so tests run offline with canned answers.
  * No call may hang the CLI: each one carries a timeout (see `HOST_TIMEOUT_MS`).
  */
+
+import { ledgerSessionId, stampWrite } from "./ledger.ts";
+import { agentDir } from "./paths.ts";
 
 /**
  * How long one call may take. A host that stops answering must surface as an error in seconds,
@@ -148,16 +151,26 @@ export class ArtifactHost {
 	 * one human distinguishable.
 	 */
 	readonly agentLabel?: string;
+	/**
+	 * The session this client writes under: its write ledger rows are what let `herald check`
+	 * recognise this session's own echo in the doorbell journal. Absent means nothing stamps, and
+	 * an own write may wake the session that made it (annoying, never a lost ask).
+	 */
+	private readonly sessionId?: string;
+	/** The client clock for a ledger row. Injected by tests; a real run reads the wall clock. */
+	private readonly now: () => Date;
 
 	constructor(
 		baseUrl: string,
 		transport: FetchLike = fetchTransport,
-		options: { agentLabel?: string; timeoutMs?: number } = {},
+		options: { agentLabel?: string; timeoutMs?: number; sessionId?: string; now?: () => Date } = {},
 	) {
 		const problem = baseUrlProblem(baseUrl);
 		if (problem) throw new Error(problem);
 		this.baseUrl = baseUrl.replace(/\/+$/, "");
 		this.timeoutMs = options.timeoutMs ?? HOST_TIMEOUT_MS;
+		this.sessionId = ledgerSessionId(options.sessionId);
+		this.now = options.now ?? (() => new Date());
 		// Every call carries a deadline of its own, so a transport that never answers cannot pin the
 		// process. The signal wins over one a caller passes in: no call gets to opt out of the cap.
 		this.transport = (url, init) => transport(url, { ...init, signal: AbortSignal.timeout(this.timeoutMs) });
@@ -207,27 +220,33 @@ export class ArtifactHost {
 	/** Set one row in an artifact's data store, unconditionally. */
 	async setDataRow(slug: string, collection: string, key: string, value: unknown): Promise<Json> {
 		const path = `/api/v1/artifacts/${encodeURIComponent(slug)}/data/${encodeURIComponent(collection)}/${encodeURIComponent(key)}${this.agentQuery("?")}`;
-		return answerJson(
-			await this.transport(this.url(path), {
-				method: "PUT",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(value),
-			}),
+		return this.stamp(
+			slug,
+			answerJson(
+				await this.transport(this.url(path), {
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(value),
+				}),
+			),
 		);
 	}
 
 	/** Delete one row from an artifact's data store. */
 	async deleteDataRow(slug: string, collection: string, key: string): Promise<Json> {
 		const path = `/api/v1/artifacts/${encodeURIComponent(slug)}/data/${encodeURIComponent(collection)}/${encodeURIComponent(key)}${this.agentQuery("?")}`;
-		return answerJson(await this.transport(this.url(path), { method: "DELETE" }));
+		return this.stamp(slug, answerJson(await this.transport(this.url(path), { method: "DELETE" })));
 	}
 
 	/** Change cells of one database record; the cells this leaves out keep their values. */
 	async setRecord(slug: string, table: string, recordId: string, cells: Record<string, unknown>): Promise<Json> {
-		return answerJson(
-			await this.transport(
-				this.url(`/api/v1/artifacts/${encodeURIComponent(slug)}/content/tables/${encodeURIComponent(table)}/records/${encodeURIComponent(recordId)}`),
-				{ method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cells }) },
+		return this.stamp(
+			slug,
+			answerJson(
+				await this.transport(
+					this.url(`/api/v1/artifacts/${encodeURIComponent(slug)}/content/tables/${encodeURIComponent(table)}/records/${encodeURIComponent(recordId)}`),
+					{ method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cells }) },
+				),
 			),
 		);
 	}
@@ -239,26 +258,32 @@ export class ArtifactHost {
 		records: Array<{ id?: string; cells: Record<string, unknown> }>,
 		options: { after?: string } = {},
 	): Promise<Json> {
-		return answerJson(
-			await this.transport(
-				this.url(`/api/v1/artifacts/${encodeURIComponent(slug)}/content/tables/${encodeURIComponent(table)}/records`),
-				{
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ records, after: options.after ?? "end" }),
-				},
+		return this.stamp(
+			slug,
+			answerJson(
+				await this.transport(
+					this.url(`/api/v1/artifacts/${encodeURIComponent(slug)}/content/tables/${encodeURIComponent(table)}/records`),
+					{
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({ records, after: options.after ?? "end" }),
+					},
+				),
 			),
 		);
 	}
 
 	/** Change cells of one sheet row; the cells this leaves out keep their values. */
 	async setRow(slug: string, rowId: string, cells: Record<string, unknown>): Promise<Json> {
-		return answerJson(
-			await this.transport(this.url(`/api/v1/artifacts/${encodeURIComponent(slug)}/content/rows/${encodeURIComponent(rowId)}`), {
-				method: "PUT",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ cells }),
-			}),
+		return this.stamp(
+			slug,
+			answerJson(
+				await this.transport(this.url(`/api/v1/artifacts/${encodeURIComponent(slug)}/content/rows/${encodeURIComponent(rowId)}`), {
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ cells }),
+				}),
+			),
 		);
 	}
 
@@ -270,9 +295,20 @@ export class ArtifactHost {
 			// A comma list, not repeated params: the host reads one allow value.
 			allow: options.allow && options.allow.length > 0 ? options.allow.join(",") : undefined,
 		});
-		return answerJson(
-			await this.transport(url, { method: "PUT", headers: { "Content-Type": options.contentType }, body }),
+		return this.stamp(
+			slug,
+			answerJson(await this.transport(url, { method: "PUT", headers: { "Content-Type": options.contentType }, body })),
 		);
+	}
+
+	/**
+	 * Stamp this session's write ledger for `slug`, then pass the answer through. Called after the
+	 * host accepted the write, so the ledger never records a write that did not happen (pi-pack's
+	 * seam). `stampWrite` swallows its own failures: a lost stamp never fails a write.
+	 */
+	private stamp<T>(slug: string, answer: T): T {
+		if (this.sessionId) stampWrite(agentDir(), this.sessionId, slug, this.now());
+		return answer;
 	}
 
 	/** `?agent=<label>` for a URL's query, or an empty string when this session has no label. */

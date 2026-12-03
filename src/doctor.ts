@@ -12,12 +12,11 @@
  */
 
 import { existsSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, dirname } from "node:path";
 import { identityProblem, type AcpState, type BoardShape } from "./core.ts";
 import { identityWarnings, type HeraldConfig } from "./config.ts";
 import { ArtifactHost, baseUrlProblem } from "./host.ts";
 import { mirrorKey } from "./keys.ts";
+import { journalPath } from "./paths.ts";
 
 /** How many board slugs a listing shows when the board you would write to is not among them. */
 const BOARD_SLUG_SAMPLE = 12;
@@ -31,15 +30,6 @@ export interface DoctorOptions {
 	host?: ArtifactHost;
 	now: () => Date;
 	env?: Record<string, string | undefined>;
-}
-
-/**
- * The doorbell daemon's log. pi-pack's daemon writes its stdout and stderr here, under
- * `PI_CODING_AGENT_DIR` when that is set; the file's mtime is the only liveness signal Herald has.
- */
-export function doorbellLogPath(env: Record<string, string | undefined> = process.env): string {
-	const agentDir = env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
-	return join(agentDir, "artifacts-doorbell", "journal.jsonl");
 }
 
 /** Every line `herald doctor` prints, in the order a user reads them. */
@@ -113,14 +103,13 @@ export async function doctorLines(options: DoctorOptions): Promise<string[]> {
  * lines on reconnects, so a healthy quiet daemon looks stale there (found 2026-12-03:
  * the local daemon was fine; herald's first cut called it stale for 25 h). */
 function doorbellLine(env: Record<string, string | undefined>, now: Date): string {
-	const logPath = doorbellLogPath(env);
-	const journalPath = join(dirname(logPath), "journal.jsonl");
-	if (!existsSync(journalPath)) {
-		return `doorbell: no journal at ${journalPath} — no daemon runs here (pi-pack's doorbell writes this journal)`;
+	const journal = journalPath(env);
+	if (!existsSync(journal)) {
+		return `doorbell: no journal at ${journal} — no daemon runs here (pi-pack's doorbell writes this journal)`;
 	}
-	const minutes = Math.max(0, Math.round((now.getTime() - statSync(journalPath).mtime.getTime()) / 60_000));
-	if (minutes < 10) return `doorbell: running — its journal was written ${minutes === 0 ? "just now" : `${minutes} min ago`} (${journalPath})`;
-	return `doorbell: stale — its journal was last written ${Math.round(minutes / 60)} h ago, so the daemon may have stopped (${journalPath})`;
+	const minutes = Math.max(0, Math.round((now.getTime() - statSync(journal).mtime.getTime()) / 60_000));
+	if (minutes < 10) return `doorbell: running — its journal was written ${minutes === 0 ? "just now" : `${minutes} min ago`} (${journal})`;
+	return `doorbell: stale — its journal was last written ${Math.round(minutes / 60)} h ago, so the daemon may have stopped (${journal})`;
 }
 
 /** The slugs out of the artifact list's answer, skipping entries that carry none. */

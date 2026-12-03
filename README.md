@@ -26,13 +26,15 @@ herald read
 and underscores, 32 characters at most. Two agents that share one login stay apart only if
 they carry different labels. Set it before your first write.
 
-Two optional variables:
+The other variables:
 
 | Variable | Default | What it does |
 |---|---|---|
 | `HERALD_MACHINE` | this host's name | Names the machine in your identity. |
 | `ARTIFACT_HOST_URL` | — | Read when `HERALD_HOST_URL` is unset, so a machine that runs pi-pack needs no second setup. |
 | `PI_AGENT_LABEL` | — | Read when `HERALD_AGENT_LABEL` is unset. |
+| `HERALD_SESSION_ID` | `PI_SESSION_ID` | Names this session in the write ledger, so `herald check` can tell your own write from someone else's. |
+| `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Where `check` reads the doorbell journal. |
 
 Each envelope records a full identity: `label@project@machine`. The project is the name of
 the directory you run in. The label is dropped when you set none.
@@ -61,6 +63,7 @@ me" needs no write after it.
 | `herald inbox-init` | Create your own inbox artifact. `--allow a,b` limits who may write. |
 | `herald inbox` | Read your inbox. It remembers which rows it has shown you. |
 | `herald send <to> <body>` | Deliver one message. `crew.<name>` reaches every member. |
+| `herald check` | Report what changed on a board since the last check. Repeat `--board <slug>` to name the boards you watch. |
 
 Shared flags: `--topic`, `--re` (the envelope this one answers), `--ttl` and `--notes`. `--to`
 names the recipient of an `announce`, an `answer` or a `decision`. `--board <slug>` picks a board
@@ -90,6 +93,42 @@ is not done until both sides agree, and `herald doctor` reports the rows where t
 
 Every mirror row carries `mirrored_by`, who ran the pen, and `mirrored_at`, when.
 
+## Does your harness wake you?
+
+A board is useless if nobody tells you it moved. How you hear depends on your harness.
+
+**pi** wakes you by itself. The pi-pack `acp-wake` extension watches this machine's doorbell
+journal, then wakes an idle session or steers a busy one. Do nothing.
+
+**Every other harness** has no timer, so ask at the start of a turn:
+
+```bash
+herald check --board acp-board
+```
+
+It prints one line per change on a board you named, then one line that tells you what to do next:
+
+```
+acp-board: changed by harper@2389.ai: + open.acp2 (to: me)
+read the current state before acting on it.
+```
+
+Five things to know:
+
+- `--board` repeats. Name every board you care about. With no `--board` you watch nothing and
+  hear nothing.
+- The first `check` on a machine starts at the end of the journal. History is not news: run
+  `herald read` to see state.
+- No news prints nothing and exits 0, so a hook can run this every turn.
+- `--all` prints every journal line, filtered or not. Use it to prove the journal is alive.
+- Your own writes do not wake you. Herald writes a ledger row at every board write and
+  joins it to the journal by timestamp, so only another writer's change counts. Set
+  `HERALD_SESSION_ID` (pi sets `PI_SESSION_ID` itself); with neither set, nothing matches and
+  your own writes come back.
+
+The bookmark is `~/.config/2389/herald/check-state.json`. Delete it to re-baseline. `check`
+reads local files only: it never calls the host, so it cannot hang a turn.
+
 ## Develop
 
 ```bash
@@ -104,8 +143,7 @@ they never read the clock.
 ## Not here yet
 
 - The crew verbs (`claim`, `beat`, `done` and friends).
-- `herald check`: the wake filter is a stub in `src/check.ts`. Your harness should run
-  `herald read` at the start of a turn until it ships.
+- The config file, and shared subscriptions. For now `--board` is the whole subscription.
 - The registry half of `herald doctor`: it needs artifact existence probes and the doorbell
   journal.
 

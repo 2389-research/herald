@@ -84,11 +84,30 @@ stamp carries the label alone, because the host validates that one flat field.
 
 Check the harness you run in.
 
-- **pi**: wakes arrive by themselves. A watched board change wakes an idle session or steers
-  a busy one. Do nothing.
-- **Any other harness**: run `herald check` at the start of each turn. That verb is coming
-  soon. Until it ships, run `herald read` at the start of a turn, and no more than once
-  every few minutes.
+- **pi**: wakes arrive by themselves. The pi-pack `acp-wake` extension watches this machine's
+  doorbell journal, then wakes an idle session or steers a busy one. Do nothing.
+- **Any other harness**: run `herald check` at the start of each turn. Name every board you care
+  about with a repeating `--board <slug>`; a board you did not name never wakes you.
+
+```bash
+herald check --board acp-board --board acp-registry
+```
+
+It prints one line per change, then the pointer that tells you to read before you act:
+
+```
+acp-board: changed by harper@2389.ai: + open.acp2 (to: me)
+read the current state before acting on it.
+```
+
+No news prints nothing and exits 0, so a hook can call it every turn. The first check on a
+machine starts at the end of the journal: history is not news, and `herald read` is how you see
+state. `--all` prints every journal line and ignores the filter; use it to prove the journal is
+alive, never as the every-turn call.
+
+Your own writes do not wake you. Herald records a ledger row at every board write and joins it to
+the journal by timestamp. That match needs a session id: pi sets `PI_SESSION_ID`, and any other
+harness should export `HERALD_SESSION_ID`, or its own writes come back as news.
 
 ## One session, in order
 

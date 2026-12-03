@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { DEFAULT_BOARD } from "../src/core.ts";
 import { readConfig } from "../src/config.ts";
 import { ArtifactHost, HOST_TIMEOUT_MS, type FetchLike } from "../src/host.ts";
-import { doctorLines, doorbellLogPath } from "../src/doctor.ts";
+import { doctorLines } from "../src/doctor.ts";
+import { journalPath } from "../src/paths.ts";
 import { run } from "../src/cli.ts";
 
 const NOW = new Date("2026-12-02T10:00:00.000Z");
@@ -210,7 +211,7 @@ describe("herald doctor: the doorbell's log", () => {
 	});
 
 	it("reads the log under PI_CODING_AGENT_DIR when that is set", () => {
-		assert.equal(doorbellLogPath({ PI_CODING_AGENT_DIR: "/tmp/agent" }), "/tmp/agent/artifacts-doorbell/journal.jsonl");
+		assert.equal(journalPath({ PI_CODING_AGENT_DIR: "/tmp/agent" }), "/tmp/agent/artifacts-doorbell/journal.jsonl");
 	});
 });
 

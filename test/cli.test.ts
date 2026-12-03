@@ -309,7 +309,7 @@ describe("herald cli: help <verb>", () => {
 		const code = await run(["help"], { env: {}, cwd: CWD, log: (line) => lines.push(line) });
 		assert.equal(code, 0);
 		const text = lines.join("\n");
-		for (const verb of ["read", "ask", "request", "answer", "decision", "announce", "ack", "state", "mirror", "expire", "doctor", "backfill", "register", "who", "inbox-init", "inbox", "send", "help"]) {
+		for (const verb of ["read", "ask", "request", "answer", "decision", "announce", "ack", "state", "mirror", "expire", "doctor", "check", "backfill", "register", "who", "inbox-init", "inbox", "send", "help"]) {
 			assert.ok(text.includes(`herald ${verb} `), `usage names ${verb}`);
 		}
 		assert.match(text, /--ttl takes a duration \(45m, 2h, 3d\) or an ISO timestamp/);

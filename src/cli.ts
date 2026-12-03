@@ -7,14 +7,16 @@
  * prune, mentions and surfaces verbs, and the `make acp` wiring. `doctor` is this file's front door
  * (`src/doctor.ts`): it answers "am I set up?" before it reconciles anything.
  *
- * Exit codes: 0 done, 1 an argument or host error, 2 no host URL. `doctor` and `help` answer
- * without a host, because they are what a user runs before one is set.
+ * Exit codes: 0 done, 1 an argument or host error, 2 no host URL. `doctor`, `check` and `help`
+ * answer without a host, because they are what a user runs before one is set.
  */
 
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { ArtifactHost, ArtifactHostError, baseUrlProblem } from "./host.ts";
 import { identityWarnings, readConfig, type HeraldConfig } from "./config.ts";
+import { check, checkPaths } from "./check.ts";
+import { sessionIdFromEnv } from "./ledger.ts";
 import { doctorLines } from "./doctor.ts";
 import {
 	ACP_STATES,
@@ -63,6 +65,7 @@ const VERBS: Record<string, string> = {
 	mirror: "herald mirror <id> [--board <slug>]",
 	expire: "herald expire [--board <slug>]   # list open envelopes whose ttl has passed",
 	doctor: "herald doctor [--board <slug>]   # am I set up? then reconcile records with mirror rows",
+	check: "herald check [--board <slug>]... [--all]   # what moved on my boards since the last check",
 	backfill: "herald backfill [--board <slug>]   # stamp mirrored_by/mirrored_at onto mirror rows missing them",
 	register: "herald register [--tags a,b] [--cap c,d] [--role r] [--model m] [--wake <machine>]",
 	who: "herald who [--cap <c>] [--tag <t>] [--role <r>] [--crew <name>]",
@@ -104,6 +107,9 @@ const FLAGS = [
 	"--since",
 ];
 
+/** Flags that carry no value: the flag's presence is the whole of what it says. */
+const BOOLEAN_FLAGS = new Set(["--all"]);
+
 /** A mistake in the arguments: the caller gets the message and the usage text, not a stack. */
 export class UsageError extends Error {
 	constructor(message: string) {
@@ -116,16 +122,22 @@ export interface Args {
 	command?: string;
 	positional: string[];
 	flags: Record<string, string | undefined>;
-	/** The board artifact's slug. */
+	/** Every `--board` value, in order: `check` subscribes to all of them. */
+	boards: string[];
+	/** The board artifact's slug: the last `--board`, or the default. */
 	board: string;
 	/** Which states `read` shows: `open` by default, `all`, or one state's name. */
 	state: string;
+	/** Whether `--all` was passed: `check` delivers every entry, filter or no filter. */
+	all: boolean;
 }
 
 /** Split one argv into the verb, its positionals and its flags. Pure but for `--file`'s read. */
 export function parseArgs(argv: string[], readFile: (path: string) => string = (path) => readFileSync(path, "utf8")): Args {
 	const flags: Record<string, string | undefined> = {};
 	const positional: string[] = [];
+	const boards: string[] = [];
+	let all = false;
 	for (let index = 0; index < argv.length; index++) {
 		const arg = argv[index]!;
 		if (arg === "--") {
@@ -136,10 +148,15 @@ export function parseArgs(argv: string[], readFile: (path: string) => string = (
 			positional.push(arg);
 			continue;
 		}
+		if (BOOLEAN_FLAGS.has(arg)) {
+			all = true;
+			continue;
+		}
 		if (!FLAGS.includes(arg)) throw new UsageError(`unknown flag "${arg}"`);
 		const value = argv[++index];
 		if (value === undefined) throw new UsageError(`${arg} needs a value`);
 		flags[arg] = value;
+		if (arg === "--board") boards.push(value);
 	}
 	const command = positional.shift();
 	const file = flags["--file"];
@@ -149,7 +166,15 @@ export function parseArgs(argv: string[], readFile: (path: string) => string = (
 		if (positional.length > 1) throw new UsageError("--file is the body: pass no second positional argument");
 		positional.push(readFile(file).trim());
 	}
-	return { command, positional, flags, board: flags["--board"] ?? DEFAULT_BOARD.slug, state: flags["--state"] ?? "open" };
+	return {
+		command,
+		positional,
+		flags,
+		boards,
+		board: boards.at(-1) ?? DEFAULT_BOARD.slug,
+		state: flags["--state"] ?? "open",
+		all,
+	};
 }
 
 /** Everything one verb needs: where to write, who it is, what time it is, where lines go. */
@@ -201,13 +226,20 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 		if (WRITE_VERBS.has(args.command)) {
 			for (const warning of identityWarnings(config)) warn(`herald: ${warning}`);
 		}
+		// check reads this machine's journal and nothing else: no host, no network, no waiting.
+		if (args.command === "check") {
+			const sessionId = sessionIdFromEnv(ctx.env);
+			const result = await check({ boards: args.boards, all: args.all, sessionId, paths: checkPaths(ctx.env) });
+			for (const line of result.lines) log(line);
+			return 0;
+		}
 		let host = ctx.host;
 		if (!host) {
 			if (!config.hostUrl) {
 				warn("herald: no host URL — set HERALD_HOST_URL (ARTIFACT_HOST_URL also works)");
 				return 2;
 			}
-			host = new ArtifactHost(config.hostUrl, undefined, { agentLabel: config.agentLabel });
+			host = new ArtifactHost(config.hostUrl, undefined, { agentLabel: config.agentLabel, sessionId: sessionIdFromEnv(ctx.env) });
 		}
 		await dispatch(args, { host, config, board: args.board, shape: DEFAULT_BOARD, now, log });
 		return 0;

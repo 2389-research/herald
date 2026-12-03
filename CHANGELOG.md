@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `herald check`: what changed on your boards since the last check. It is the wake layer for
+  every harness that is not pi: one line per change in pi-pack's wake format, then a line that
+  says to read the board before acting. `--board <slug>` repeats (each name is a subscription),
+  and `--all` bypasses the filter. A quiet board prints nothing and exits 0, so a hook can call
+  it every turn. It reads local files only: no host, no network.
+- `src/wake.ts`: the wake filter, ported from pi-pack's `extensions/acp-wake/core.ts` with the
+  same names and semantics — `relevantEntries`, `summarize`, `wakeDecision`, `coalesceBySlug`,
+  `addressedToMe`, `WAKE_COOLDOWN_MS` and `parseLine`.
+- `src/ledger.ts`: the per-session write ledger, ported from pi-pack's
+  `scripts/lib/write-ledger.ts` (row format and 10 s echo window unchanged). Every board write
+  now stamps a row, so `herald check` drops this session's own echo and delivers a machine-mate's
+  change. `HERALD_SESSION_ID` names the session; `PI_SESSION_ID` is read as the fallback. With
+  neither set nothing is suppressed, which is the fail-open direction.
+- `src/paths.ts`: one resolver for the agent directory and the journal, so `doctor` and `check`
+  cannot read two different files. The bookmark is state, not configuration:
+  `~/.config/2389/herald/check-state.json` (`$XDG_CONFIG_HOME` is honored).
+
+### Fixed
+
+- `herald doctor`'s doorbell line and its path helper now share `journalPath`, and the helper's
+  stale name is gone: it returned the journal while being called a log path. Three tests that
+  still named `daemon.log` or the old helper now pass.
+
 ## v0.1.0 (2026-12-03)
 
 ### Added
@@ -15,7 +42,7 @@
 - `src/config.ts`: `HERALD_HOST_URL`, `HERALD_AGENT_LABEL` and `HERALD_MACHINE`, each falling
   back to the pi-pack variable of the same meaning.
 - `src/check.ts`: a stub wake filter, returning `{ deliver: [] }` until the pi-pack
-  `acp-wake` logic is ported.
+  `acp-wake` logic is ported. (Replaced in Unreleased.)
 - `make build`: compiles `src/` to `dist/` and links `herald` into `node_modules/.bin`.
   `bin` runs `dist/cli.js`, because Node refuses to strip types under `node_modules`, so a
   globally installed `herald` used to die before it printed anything. `make check` builds first.
