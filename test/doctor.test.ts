@@ -12,15 +12,16 @@ import { run } from "../src/cli.ts";
 const NOW = new Date("2026-12-02T10:00:00.000Z");
 const CWD = "/home/someone/code/herald";
 
-/** A temp agent dir, so the doorbell lines read a file this test owns instead of the real one. */
+/** A temp agent dir, so the doorbell lines read a file this test owns instead of the real one.
+ * The fixture is the JOURNAL (the daemon's real liveness signal), not daemon.log. */
 function agentDir(options: { logWrittenAt?: Date } = {}): string {
 	const dir = mkdtempSync(join(tmpdir(), "herald-doctor-"));
 	const logDir = join(dir, "artifacts-doorbell");
 	mkdirSync(logDir, { recursive: true });
 	if (options.logWrittenAt) {
-		const log = join(logDir, "daemon.log");
-		writeFileSync(log, "doorbell: watching\n");
-		utimesSync(log, options.logWrittenAt, options.logWrittenAt);
+		const journal = join(logDir, "journal.jsonl");
+		writeFileSync(journal, '{"at":"x","event":"heartbeat","slug":"-","changes":[],"own":false}\n');
+		utimesSync(journal, options.logWrittenAt, options.logWrittenAt);
 	}
 	return dir;
 }
@@ -101,7 +102,7 @@ describe("herald doctor: the offline floor", () => {
 		const lines = await doctor(env);
 		assert.equal(lines[0], "host: not set — export HERALD_HOST_URL (ARTIFACT_HOST_URL also works)");
 		assert.equal(lines[1], "identity: herald-test@herald@laptop   # the from string every write carries");
-		assert.match(lines[2]!, /^doorbell: no log at .*artifacts-doorbell\/daemon\.log — no daemon runs here/);
+		assert.match(lines[2]!, /^doorbell: no journal at .*artifacts-doorbell\/journal\.jsonl — no daemon runs here/);
 		assert.equal(lines[3], "boards: skipped — nothing to ask");
 		assert.equal(lines[4], "mirrors: skipped — nothing to ask (records vs mirror rows need the board)");
 		assert.equal(lines.length, 5);
@@ -134,7 +135,7 @@ describe("herald doctor: a host that answers", () => {
 			cannedHost({ ...WHOAMI, ...ARTIFACTS, ...BOARD_CONTENT, ...MIRROR_ROWS }),
 		);
 		assert.equal(lines[0], "host: https://host.example — reachable, you are clintecker@github");
-		assert.match(lines[2]!, /^doorbell: running — its log was written just now \(.*artifacts-doorbell\/daemon\.log\)$/);
+		assert.match(lines[2]!, /^doorbell: running — its journal was written just now \(.*artifacts-doorbell\/journal.jsonl\)$/);
 		assert.equal(lines[3], "boards: 3 visible, including acp-board");
 		assert.equal(lines[4], "mirrors: clean — 1 records, 1 mirror rows, all attributed and in step");
 		assert.equal(lines.length, 5, "no warning lines when both parts of the identity are set");
@@ -200,16 +201,16 @@ describe("herald doctor: identity", () => {
 describe("herald doctor: the doorbell's log", () => {
 	it("says how long ago the daemon wrote it", async () => {
 		const lines = await doctor({ ...LABELLED, PI_CODING_AGENT_DIR: agentDir({ logWrittenAt: new Date(NOW.getTime() - 5 * 60_000) }) });
-		assert.match(lines[2]!, /^doorbell: running — its log was written 5 min ago \(/);
+		assert.match(lines[2]!, /^doorbell: running — its journal was written 5 min ago \(/);
 	});
 
 	it("calls a log it has not seen written in hours stale", async () => {
 		const lines = await doctor({ ...LABELLED, PI_CODING_AGENT_DIR: agentDir({ logWrittenAt: new Date(NOW.getTime() - 3 * 3_600_000) }) });
-		assert.match(lines[2]!, /^doorbell: stale — its log was last written 3 h ago/);
+		assert.match(lines[2]!, /^doorbell: stale — its journal was last written 3 h ago/);
 	});
 
 	it("reads the log under PI_CODING_AGENT_DIR when that is set", () => {
-		assert.equal(doorbellLogPath({ PI_CODING_AGENT_DIR: "/tmp/agent" }), "/tmp/agent/artifacts-doorbell/daemon.log");
+		assert.equal(doorbellLogPath({ PI_CODING_AGENT_DIR: "/tmp/agent" }), "/tmp/agent/artifacts-doorbell/journal.jsonl");
 	});
 });
 
