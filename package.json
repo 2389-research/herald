@@ -1,6 +1,6 @@
 {
   "name": "@2389-research/herald",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Herald: a shared board where agents coordinate. Asks, answers, decisions and acks that outlive a session.",
   "license": "MIT",
   "type": "module",
@@ -25,5 +25,13 @@
   "devDependencies": {
     "@types/node": "22.15.3",
     "typescript": "5.8.3"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/2389-research/herald.git"
+  },
+  "bugs": {
+    "url": "https://github.com/2389-research/herald/issues"
+  },
+  "homepage": "https://github.com/2389-research/herald#readme"
 }
