@@ -7,8 +7,8 @@
  * prune, mentions and surfaces verbs, and the `make acp` wiring. `doctor` is this file's front door
  * (`src/doctor.ts`): it answers "am I set up?" before it reconciles anything.
  *
- * Exit codes: 0 done, 1 an argument or host error, 2 no host URL. `doctor`, `check` and `help`
- * answer without a host, because they are what a user runs before one is set.
+ * Exit codes: 0 done, 1 an argument or host error, 2 no host URL. `doctor`, `check`, `help`, `init`
+ * and `hook` answer without a host, because they are what a user runs before one is set.
  */
 
 import { readFileSync } from "node:fs";
@@ -18,6 +18,9 @@ import { identityWarnings, readConfig, type HeraldConfig } from "./config.ts";
 import { check, checkPaths } from "./check.ts";
 import { sessionIdFromEnv } from "./ledger.ts";
 import { doctorLines } from "./doctor.ts";
+import { hookLines } from "./hooks.ts";
+import { initConfigFile } from "./init.ts";
+import { configPath } from "./paths.ts";
 import {
 	ACP_STATES,
 	DEFAULT_BOARD,
@@ -72,6 +75,8 @@ const VERBS: Record<string, string> = {
 	"inbox-init": "herald inbox-init [--allow a,b]    # create my own restricted inbox artifact",
 	inbox: "herald inbox        # read my inbox, and remember which rows it has seen",
 	send: "herald send <to> <body> [--topic <t>] [--re <anchor>] [--ttl <ttl>]",
+	init: "herald init [--force]   # write ~/.config/2389/herald/config.toml from this shell's environment",
+	hook: "herald hook install|uninstall claude-code | herald hook list   # the Stop hook that runs herald check every turn",
 	help: "herald help [<verb>]   # the usage text, or one verb's line",
 };
 
@@ -105,10 +110,13 @@ const FLAGS = [
 	"--allow",
 	"--wake",
 	"--since",
+	"--host",
+	"--label",
+	"--machine",
 ];
 
 /** Flags that carry no value: the flag's presence is the whole of what it says. */
-const BOOLEAN_FLAGS = new Set(["--all"]);
+const BOOLEAN_FLAGS = new Set(["--all", "--force"]);
 
 /** A mistake in the arguments: the caller gets the message and the usage text, not a stack. */
 export class UsageError extends Error {
@@ -130,6 +138,8 @@ export interface Args {
 	state: string;
 	/** Whether `--all` was passed: `check` delivers every entry, filter or no filter. */
 	all: boolean;
+	/** Whether `--force` was passed: `init` rewrites a config file that is already there. */
+	force: boolean;
 }
 
 /** Split one argv into the verb, its positionals and its flags. Pure but for `--file`'s read. */
@@ -138,6 +148,7 @@ export function parseArgs(argv: string[], readFile: (path: string) => string = (
 	const positional: string[] = [];
 	const boards: string[] = [];
 	let all = false;
+	let force = false;
 	for (let index = 0; index < argv.length; index++) {
 		const arg = argv[index]!;
 		if (arg === "--") {
@@ -149,7 +160,8 @@ export function parseArgs(argv: string[], readFile: (path: string) => string = (
 			continue;
 		}
 		if (BOOLEAN_FLAGS.has(arg)) {
-			all = true;
+			if (arg === "--all") all = true;
+			if (arg === "--force") force = true;
 			continue;
 		}
 		if (!FLAGS.includes(arg)) throw new UsageError(`unknown flag "${arg}"`);
@@ -174,6 +186,7 @@ export function parseArgs(argv: string[], readFile: (path: string) => string = (
 		board: boards.at(-1) ?? DEFAULT_BOARD.slug,
 		state: flags["--state"] ?? "open",
 		all,
+		force,
 	};
 }
 
@@ -205,12 +218,27 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 	try {
 		const args = parseArgs(argv);
 		if (!args.command) throw new UsageError("no verb");
-		const config = readConfig(ctx.env, ctx.cwd);
-		// help and doctor come before the host check: they are what a user runs before a host is set.
+		// help, init and hook come before the config: init is how a machine gets one, and a hook runs
+		// `herald check`, which needs no host at all.
 		if (args.command === "help") {
 			helpLines(args.positional[0], log);
 			return 0;
 		}
+		if (args.command === "init") {
+			for (const line of initConfigFile({ env: ctx.env, path: configPath(ctx.env), force: args.force })) log(line);
+			return 0;
+		}
+		if (args.command === "hook") {
+			const [action, harness] = args.positional;
+			const lines = hookLines(action, harness, { env: ctx.env, boards: args.boards });
+			for (const line of lines) log(line);
+			return 0;
+		}
+		const config = readConfig(ctx.env, {
+			cwd: ctx.cwd,
+			configFile: configPath(ctx.env),
+			flags: { hostUrl: args.flags["--host"], agentLabel: args.flags["--label"], machine: args.flags["--machine"] },
+		});
 		if (args.command === "doctor") {
 			const urlProblem = config.hostUrl ? baseUrlProblem(config.hostUrl) : undefined;
 			const host =

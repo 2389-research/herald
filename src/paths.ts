@@ -29,11 +29,24 @@ export function journalPath(env: Record<string, string | undefined> = process.en
 }
 
 /**
- * Herald's own bookkeeping directory: `$XDG_CONFIG_HOME/2389/herald`, else
- * `~/.config/2389/herald`. This is state, not user configuration — the bookmark and any future
- * plumbing live here, and nothing in it promises a format to anyone but this CLI.
+ * Herald's own directory: `$XDG_CONFIG_HOME/2389/herald`, else `~/.config/2389/herald`. The
+ * bookmark, the generated hook scripts and the config file live here, and nothing in it promises
+ * a format to anyone but this CLI.
  */
 export function stateDir(env: Record<string, string | undefined> = process.env): string {
 	const configHome = env.XDG_CONFIG_HOME ?? join(homedir(), ".config");
 	return join(configHome, "2389", "herald");
+}
+
+/**
+ * The config file `herald init` writes and every verb reads: `config.toml` in the state directory.
+ * It sits in the same directory as the bookmark because both are this machine's Herald files.
+ */
+export function configPath(env: Record<string, string | undefined> = process.env): string {
+	return join(stateDir(env), "config.toml");
+}
+
+/** The directory generated hook scripts live in, beside the config they read. */
+export function hooksDir(env: Record<string, string | undefined> = process.env): string {
+	return join(stateDir(env), "hooks");
 }

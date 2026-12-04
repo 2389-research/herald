@@ -233,6 +233,15 @@ export function fromIdentity(parts: { label?: string; project: string; machine?:
 }
 
 /**
+ * Why `label` is not the host's flat field (lowercase, [a-z0-9._-], 32 max), or `undefined` when
+ * it is. One spelling for the identity grammar and for what `herald init` will write.
+ */
+export function labelProblem(label: string): string | undefined {
+	if (/^[a-z0-9][a-z0-9._-]{0,31}$/.test(label)) return undefined;
+	return `the label "${label}" must be lowercase [a-z0-9._-], 32 characters max`;
+}
+
+/**
  * Why `identity` is not one Herald can register, or `undefined` when it is one. A label is the
  * host's validated flat field (lowercase, [a-z0-9._-], 32 max); every part must survive the
  * store key charset unchanged, or the registry would hold a key the host never mints.
@@ -243,8 +252,9 @@ export function identityProblem(identity: string): string | undefined {
 		return `an identity is label@project@machine (two parts when the session has no label), so it takes 1 or 2 "@" and this has ${parts.length - 1}`;
 	}
 	const [label] = parts;
-	if (parts.length === 3 && !/^[a-z0-9][a-z0-9._-]{0,31}$/.test(label ?? "")) {
-		return `the label "${label}" must be lowercase [a-z0-9._-], 32 characters max`;
+	if (parts.length === 3) {
+		const problem = labelProblem(label ?? "");
+		if (problem) return problem;
 	}
 	for (const part of parts) {
 		if (!part) return "no part of an identity may be empty";

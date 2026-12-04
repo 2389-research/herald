@@ -4,6 +4,22 @@
 
 ### Added
 
+- `herald init`: writes `~/.config/2389/herald/config.toml` from the environment, so a shell can stop
+  exporting variables. It asks no questions (headless-safe), derives `machine` from this host's name
+  when nothing names one, and refuses to overwrite an existing file without `--force`. A flag wins
+  over an environment variable, which wins over the file, which wins over a derived value; `--host`,
+  `--label` and `--machine` are new and are never written to the file.
+- `src/config-file.ts`: the config file's reader and writer, hand-rolled because the file is three flat
+  keys and no dependency belongs in that gap. A section, an array, a bare value or a key set twice is
+  refused with the line number.
+- `herald hook install claude-code --board <slug>` / `uninstall` / `list`: the turn-boundary wake
+  floor for a harness with no timer. The install writes a wrapper at
+  `~/.config/2389/herald/hooks/claude-code-stop.sh` that runs `herald check` for the boards named and
+  answers a Claude Code Stop hook with `{"decision":"block","reason":"ACP wake: …"}`; no news
+  prints nothing. It adds exactly one `Stop` entry to `~/.claude/settings.json` (read-modify-write,
+  refusing a file it cannot parse) and uninstall removes exactly that entry. At least one `--board` is
+  required: a hook that watches nothing would never speak.
+
 - `herald check`: what changed on your boards since the last check. It is the wake layer for
   every harness that is not pi: one line per change in pi-pack's wake format, then a line that
   says to read the board before acting. `--board <slug>` repeats (each name is a subscription),

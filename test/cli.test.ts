@@ -1,5 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	ACP_STATES,
 	DEFAULT_BOARD,
@@ -20,6 +23,12 @@ import { ArtifactHost, type FetchLike } from "../src/host.ts";
 import { UsageError, parseArgs, run } from "../src/cli.ts";
 
 const NOW = new Date("2026-12-02T10:00:00.000Z");
+
+/**
+ * Every run() in this file resolves its config file inside this temp home, so a developer's real
+ * `~/.config/2389/herald/config.toml` can never change what these tests see.
+ */
+const CONFIG_ENV = { XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), "herald-cli-config-")) };
 
 function ask(overrides: Partial<Parameters<typeof composeEnvelope>[0]> = {}): Envelope {
 	return composeEnvelope({
@@ -299,14 +308,14 @@ describe("herald cli: help <verb>", () => {
 
 	it("prints one verb's usage line, and nothing else", async () => {
 		const lines: string[] = [];
-		const code = await run(["help", "ask"], { env: {}, cwd: CWD, log: (line) => lines.push(line) });
+		const code = await run(["help", "ask"], { env: CONFIG_ENV, cwd: CWD, log: (line) => lines.push(line) });
 		assert.equal(code, 0, "help answers without a host URL");
 		assert.deepEqual(lines, ["usage: herald ask <to> <body> [--topic <t>] [--ttl <ttl>] [--re <anchor>] [--notes <n>]"]);
 	});
 
 	it("prints the whole usage with no verb, every verb in it, and the ttl rule", async () => {
 		const lines: string[] = [];
-		const code = await run(["help"], { env: {}, cwd: CWD, log: (line) => lines.push(line) });
+		const code = await run(["help"], { env: CONFIG_ENV, cwd: CWD, log: (line) => lines.push(line) });
 		assert.equal(code, 0);
 		const text = lines.join("\n");
 		for (const verb of ["read", "ask", "request", "answer", "decision", "announce", "ack", "state", "mirror", "expire", "doctor", "check", "backfill", "register", "who", "inbox-init", "inbox", "send", "help"]) {
@@ -317,7 +326,7 @@ describe("herald cli: help <verb>", () => {
 
 	it("refuses a verb it does not have, then shows the list", async () => {
 		const lines: string[] = [];
-		const code = await run(["help", "readd"], { env: {}, cwd: CWD, log: (line) => lines.push(line) });
+		const code = await run(["help", "readd"], { env: CONFIG_ENV, cwd: CWD, log: (line) => lines.push(line) });
 		assert.equal(code, 1);
 		assert.equal(lines[0], 'no verb "readd"');
 		assert.match(lines.slice(1).join("\n"), /herald read \[--state/, "the usage text follows the error");
@@ -336,7 +345,13 @@ describe("herald cli: the identity warning before a write", () => {
 	const runAsk = async (env: Record<string, string | undefined>) => {
 		const { host } = cannedHost(answers);
 		const lines: string[] = [];
-		const code = await run(["ask", "harper", "Who owns it?"], { host, env, cwd: CWD, now: () => NOW, log: (line) => lines.push(line) });
+		const code = await run(["ask", "harper", "Who owns it?"], {
+			host,
+			env: { ...CONFIG_ENV, ...env },
+			cwd: CWD,
+			now: () => NOW,
+			log: (line) => lines.push(line),
+		});
 		return { code, stderr: lines.filter((line) => line.startsWith("herald: ")), lines };
 	};
 
@@ -357,7 +372,7 @@ describe("herald cli: the identity warning before a write", () => {
 	it("says nothing before a read: only a write carries the identity onto the board", async () => {
 		const { host } = cannedHost(answers);
 		const lines: string[] = [];
-		const code = await run(["read"], { host, env: {}, cwd: CWD, now: () => NOW, log: (line) => lines.push(line) });
+		const code = await run(["read"], { host, env: CONFIG_ENV, cwd: CWD, now: () => NOW, log: (line) => lines.push(line) });
 		assert.equal(code, 0);
 		assert.deepEqual(lines, [], "an empty board prints no lines, and a read warns about nothing");
 	});
@@ -394,7 +409,7 @@ describe("ttl: a relative duration composes to the deadline it names", () => {
 		});
 		const code = await run(["ask", "harper", "Who owns it?", "--ttl", "2h"], {
 			host,
-			env: { HERALD_AGENT_LABEL: "herald-test", HERALD_MACHINE: "laptop" },
+			env: { ...CONFIG_ENV, HERALD_AGENT_LABEL: "herald-test", HERALD_MACHINE: "laptop" },
 			cwd: "/home/someone/code/herald",
 			now: () => NOW,
 			log: () => {},

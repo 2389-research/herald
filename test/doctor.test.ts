@@ -90,9 +90,12 @@ const MIRROR_ROWS = {
 	},
 };
 
-/** The lines of one doctor run, with the environment and temp dir a test controls. */
+/** The lines of one doctor run, with the environment and temp dir a test controls. The config file
+ * is read from a temp home, so a developer's real `~/.config/2389/herald/config.toml` never leaks
+ * into these assertions. */
 async function doctor(env: Record<string, string | undefined>, host?: ArtifactHost): Promise<string[]> {
-	return doctorLines({ config: readConfig(env, CWD), board: "acp-board", shape: DEFAULT_BOARD, host, now: () => NOW, env });
+	const isolated = { XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), "herald-doctor-config-")), ...env };
+	return doctorLines({ config: readConfig(isolated, { cwd: CWD }), board: "acp-board", shape: DEFAULT_BOARD, host, now: () => NOW, env: isolated });
 }
 
 const LABELLED = { HERALD_AGENT_LABEL: "herald-test", HERALD_MACHINE: "laptop" };
@@ -100,7 +103,7 @@ const LABELLED = { HERALD_AGENT_LABEL: "herald-test", HERALD_MACHINE: "laptop" }
 describe("herald doctor: the offline floor", () => {
 	it("answers with no host URL at all: what is set, who I am, what is skipped", async () => {
 		const env = { ...LABELLED, PI_CODING_AGENT_DIR: agentDir() };
-		const lines = await doctor(env);
+		const lines = await doctor({ ...env, XDG_CONFIG_HOME: env.PI_CODING_AGENT_DIR });
 		assert.equal(lines[0], "host: not set — export HERALD_HOST_URL (ARTIFACT_HOST_URL also works)");
 		assert.equal(lines[1], "identity: herald-test@herald@laptop   # the from string every write carries");
 		assert.match(lines[2]!, /^doorbell: no journal at .*artifacts-doorbell\/journal\.jsonl — no daemon runs here/);
@@ -112,7 +115,7 @@ describe("herald doctor: the offline floor", () => {
 	it("exits 0 from run() with no host — doctor is the command you run before setup", async () => {
 		const lines: string[] = [];
 		const code = await run(["doctor"], {
-			env: { ...LABELLED, PI_CODING_AGENT_DIR: agentDir() },
+			env: { ...LABELLED, PI_CODING_AGENT_DIR: agentDir(), XDG_CONFIG_HOME: agentDir() },
 			cwd: CWD,
 			now: () => NOW,
 			log: (line) => lines.push(line),
@@ -123,7 +126,7 @@ describe("herald doctor: the offline floor", () => {
 
 	it("calls a host URL that is not a URL a line, not a crash", async () => {
 		const env = { ...LABELLED, HERALD_HOST_URL: "artifacts.example.ts.net", PI_CODING_AGENT_DIR: agentDir() };
-		const lines = await doctor(env);
+		const lines = await doctor({ ...env, XDG_CONFIG_HOME: env.PI_CODING_AGENT_DIR });
 		assert.match(lines[0]!, /^host: artifacts\.example\.ts\.net — the host URL must be a URL/);
 		assert.equal(lines.at(-1), "mirrors: skipped — nothing to ask (records vs mirror rows need the board)");
 	});

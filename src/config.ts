@@ -1,16 +1,25 @@
 /**
- * Herald's configuration, read from the environment.
+ * Herald's configuration: flags, then the environment, then the config file, then what the machine
+ * derives.
  *
  * Ported from 2389-pi-pack: `scripts/lib/artifact-host.ts` (`hostFromEnv`, `agentLabelFromEnv`)
  * and `extensions/acp/index.ts` (the sender identity: label, project, machine).
  *
  * Herald names its own variables and reads pi-pack's as the fallback, so a machine that already
- * runs pi-pack talks to the same host under the same label without a second setup step.
+ * runs pi-pack talks to the same host under the same label without a second setup step. The file
+ * `herald init` writes sits under the environment and above derivation: a shell that stops
+ * exporting variables keeps working, and one `HERALD_*` export still overrides the file for an
+ * afternoon's experiment. A blank variable counts as unset at every layer.
  */
 
 import { hostname } from "node:os";
 import { basename } from "node:path";
 import { fromIdentity } from "./core.ts";
+import { readConfigFile } from "./config-file.ts";
+import { configPath } from "./paths.ts";
+
+/** Where one value came from, strongest first. */
+export type ConfigSource = "flag" | "env" | "file" | "hostname";
 
 export interface HeraldConfig {
 	/** The artifact host's base URL, trimmed, without a trailing slash. Empty when nothing is set. */
@@ -20,35 +29,107 @@ export interface HeraldConfig {
 	/** The working repo, from the current directory's name. */
 	project: string;
 	machine: string;
-	/** Where `machine` came from: an env var, or this host's name as the fallback. */
-	machineSource: "env" | "hostname";
+	/** Where `machine` came from: a flag, an env var, the config file, or this host's name. */
+	machineSource: ConfigSource;
 	/** What envelopes carry as `from` and mirror rows as `mirrored_by`: label@project@machine. */
 	identity: string;
 }
 
-export function readConfig(env: Record<string, string | undefined> = process.env, cwd = process.cwd()): HeraldConfig {
-	const hostUrl = (env.HERALD_HOST_URL ?? env.ARTIFACT_HOST_URL ?? "").trim().replace(/\/+$/, "");
-	const agentLabel = (env.HERALD_AGENT_LABEL ?? env.PI_AGENT_LABEL ?? "").trim() || undefined;
+/** The per-invocation flags, the top of the precedence. Never persisted: `herald init` ignores them. */
+export interface ConfigFlags {
+	hostUrl?: string;
+	agentLabel?: string;
+	machine?: string;
+}
+
+export interface ReadConfigOptions {
+	cwd?: string;
+	flags?: ConfigFlags;
+	/** The config file to read. Defaults to `configPath(env)`; tests point it inside their temp home. */
+	configFile?: string;
+}
+
+/** A value with its padding removed, or `undefined` when it is blank: blank counts as unset. */
+export function nonEmpty(value: string | undefined): string | undefined {
+	const trimmed = value?.trim();
+	return trimmed ? trimmed : undefined;
+}
+
+/** The host URL the environment names, `HERALD_HOST_URL` first, pi-pack's name as the fallback. */
+export function hostUrlFromEnv(env: Record<string, string | undefined>): string | undefined {
+	return nonEmpty(env.HERALD_HOST_URL) ?? nonEmpty(env.ARTIFACT_HOST_URL);
+}
+
+/** The label the environment names, `HERALD_AGENT_LABEL` first, pi-pack's name as the fallback. */
+export function agentLabelFromEnv(env: Record<string, string | undefined>): string | undefined {
+	return nonEmpty(env.HERALD_AGENT_LABEL) ?? nonEmpty(env.PI_AGENT_LABEL);
+}
+
+/** The machine the environment names, `HERALD_MACHINE` first, pi-pack's name as the fallback. */
+export function machineFromEnv(env: Record<string, string | undefined>): string | undefined {
+	return nonEmpty(env.HERALD_MACHINE) ?? nonEmpty(env.PI_SESSION_MACHINE);
+}
+
+/** A host URL without its padding or its trailing slash: the one spelling every reader stores. */
+export function normalizeHostUrl(value: string): string {
+	return value.trim().replace(/\/+$/, "");
+}
+
+/**
+ * The effective configuration: flag, then env, then file, then derived, value by value.
+ *
+ * The file layer is read whenever `configFile` names one (the CLI always passes `configPath(env)`);
+ * a file that is absent is an empty layer, and a file that does not parse raises with its line
+ * number rather than being half-applied.
+ */
+export function readConfig(
+	env: Record<string, string | undefined> = process.env,
+	options: ReadConfigOptions = {},
+): HeraldConfig {
+	const cwd = options.cwd ?? process.cwd();
+	const flags = options.flags ?? {};
+	const file = readConfigFile(options.configFile ?? configPath(env));
+
+	const hostUrl = normalizeHostUrl(nonEmpty(flags.hostUrl) ?? hostUrlFromEnv(env) ?? nonEmpty(file.host) ?? "");
+	const agentLabel = nonEmpty(flags.agentLabel) ?? agentLabelFromEnv(env) ?? nonEmpty(file.label);
 	const project = basename(cwd) || "herald";
-	const machineEnv = (env.HERALD_MACHINE ?? env.PI_SESSION_MACHINE ?? "").trim();
-	const machine = machineEnv || hostname();
+
+	let machine = hostname();
+	let machineSource: ConfigSource = "hostname";
+	const fileMachine = nonEmpty(file.machine);
+	const envMachine = machineFromEnv(env);
+	const flagMachine = nonEmpty(flags.machine);
+	if (fileMachine) {
+		machine = fileMachine;
+		machineSource = "file";
+	}
+	if (envMachine) {
+		machine = envMachine;
+		machineSource = "env";
+	}
+	if (flagMachine) {
+		machine = flagMachine;
+		machineSource = "flag";
+	}
+
 	return {
 		hostUrl,
 		agentLabel,
 		project,
 		machine,
-		machineSource: machineEnv ? "env" : "hostname",
+		machineSource,
 		identity: fromIdentity({ label: agentLabel, project, machine }),
 	};
 }
 
 /**
  * Why this session's identity is not the one its peers will expect, in the order a user can fix
- * them. Empty when the environment names both parts.
+ * them. Empty when the configuration — flag, environment or file — names both parts.
  *
  * A bare shell resolves to `label@project@hostname`. That host name is not the one the pi session
  * registered under, so mirror attribution splits and mail addressed to the session's identity lands
- * in an inbox no session reads. The warning makes that visible; one env var repairs it.
+ * in an inbox no session reads. The warning makes that visible; one env var (`herald init` writes
+ * the file that replaces it) repairs it.
  */
 export function identityWarnings(config: HeraldConfig): string[] {
 	const warnings: string[] = [];
