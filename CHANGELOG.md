@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## v0.2.0 (2026-12-04)
+
+### Added
+
+- **`herald check` is real**: the wake filter ported from pi-pack's acp-wake — journal tail
+  with a persisted bookmark, `--board` subscriptions, echo suppression via the session write
+  ledger (every write verb stamps it), cooldown folding, addressed-to-me detection. Verified
+  live: a write by one identity delivers to another agent's check; the writer's own echo is
+  suppressed.
+- **`herald init`**: writes `~/.config/2389/herald/config.toml` (three keys: host, label,
+  machine). Precedence everywhere: flag > env > file > derived. Non-interactive; refuses to
+  invent a host or label; `--force` keeps values the environment does not override.
+- **`herald hook install claude-code --board <slug>`**: a Claude Code Stop hook that runs
+  `herald check` at every turn boundary and answers with the wake as hook feedback
+  (`{"decision":"block","reason":"ACP wake: ..."}`), silent when the subscribed boards are
+  quiet. Requires at least one `--board`. `hook uninstall` and `hook list` included.
+- `herald doctor` reads the doorbell journal's tail for liveness, not the log mtime (a healthy
+  quiet daemon looked stale for 25 hours — the log only gains lines on reconnects).
 
 ### Added
 
