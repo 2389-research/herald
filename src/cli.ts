@@ -251,7 +251,7 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 		if (args.command === "setup") {
 			const env = ctx.env ?? process.env;
 			const path = configPath(env);
-			const skillsFlag = args.flags["--skills"];
+			const yes = args.flags["--yes"] === "";
 			const outcome = await runSetup({
 				env,
 				cwd: ctx.cwd ?? process.cwd(),
@@ -259,18 +259,23 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 					hostUrl: args.flags["--host"],
 					label: args.flags["--label"],
 					boards: args.boards,
-					skills: skillsFlag,
+					skills: args.flags["--skills"],
 					hook: args.flags["--hook"] === "" ? true : args.flags["--no-hook"] === "" ? false : undefined,
-					yes: args.flags["--yes"] === "",
+					yes,
 					force: args.force,
 				},
 				host: ctx.host,
 				file: readConfigFile(path),
-				answers: ctx.answers,
+				answers: ctx.answers ?? (process.stdin.isTTY ? interactiveAnswers() : undefined),
+				yes,
 				cliPath: cliFileUrl(),
 			});
 			writeConfigFile(path, outcome.config);
 			for (const line of outcome.lines) log(line);
+			// An accepted hook offer installs right here: setup is the whole path, not a hint sheet.
+			if (outcome.installHook) {
+				for (const line of hookLines("install", "claude-code", { env, boards: outcome.hookBoards })) log(line);
+			}
 			log(`config: wrote ${path} (host ${outcome.config.host}, label ${outcome.config.label})`);
 			return 0;
 		}
@@ -289,7 +294,7 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 				for (const line of labelShowLines({ identity: config.identity, project, machine: config.machine, layers, winner })) log(line);
 				return 0;
 			}
-			const machineWide = Boolean(args.flags["--machine"]);
+			const machineWide = args.flags["--machine"] === "";
 			const { values, lines } = labelSet({ name: set, machineWide, project, file, path });
 			writeConfigFile(path, values);
 			const machine = values.machine ?? ctx.env?.HERALD_MACHINE ?? ctx.env?.PI_SESSION_MACHINE ?? "this-machine";
@@ -767,6 +772,29 @@ async function dispatch(args: Args, io: BoardIo): Promise<void> {
 const invoked = process.argv[1];
 if (invoked && import.meta.url === pathToFileURL(invoked).href) {
 	process.exitCode = await run(process.argv.slice(2));
+}
+
+/**
+ * The interactive answerer: one question at a time, from stdin. Blank takes the first option
+ * (the default). Set up once, read line by line; a test injects `answers` instead.
+ */
+function interactiveAnswers(): (question: string, options: string[]) => string {
+	return (question, options) => {
+		process.stdout.write(`${question}${options.length > 0 ? ` [${options[0]}]` : ""} `);
+		let answer = "";
+		let got: Buffer | undefined;
+		while (answer === "") {
+			got = process.stdin.read();
+			if (got) {
+				answer = got.toString().split(/\r?\n/)[0]!.trim();
+				break;
+			}
+			// Nothing buffered yet: an interactive user has not answered. Wait for data instead of
+			// spinning; stdin's readable event is what a readline would block on.
+			 Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+		}
+		return answer || options[0]!;
+	};
 }
 
 /** The CLI file setup resolves its skill source from: this running file, when known. */

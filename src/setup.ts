@@ -167,10 +167,12 @@ function hash(text: string): number {
 /** The lines `herald setup` prints when it finishes (or refuses). */
 export interface SetupOutcome {
 	lines: string[];
-	/** The config file values setup settled on, for the caller (the CLI) to write. */
+	/** The config file values setup settled on: the existing file's keys preserved, updated where setup chose. */
 	config: HeraldConfigFile;
-	/** The boards the hook offer would name. */
+	/** The boards the hook offer names. */
 	hookBoards: string[];
+	/** True when the hook offer was accepted, so the caller runs the real installer. */
+	installHook: boolean;
 	/** The harnesses whose skills were installed. */
 	installed: string[];
 }
@@ -197,21 +199,25 @@ export async function runSetup(options: {
 	/** Answer each question; absent means headless — every question must have been flagged. */
 	answers?: Answers;
 	cliPath: string;
+	/** --yes answers every question with its first option. Read from here in both places: the
+	 * top-level field and the flag layer, so either caller shape gets the same behavior. */
 	yes?: boolean;
 }): Promise<SetupOutcome> {
 	const { env, flags, host } = options;
 	const lines: string[] = [];
-	const config: HeraldConfigFile = {};
-	const question = promptOf(options.answers, options.yes === true);
+	// The existing file is the base: a re-run updates what setup chose and keeps everything else
+	// (the machine name, other projects' labels) exactly as it was.
+	const config: HeraldConfigFile = { ...options.file };
+	const yes = options.yes === true || flags.yes === true;
+	const question = promptOf(options.answers, yes);
 
 	// Step 1 — host. An explicit flag or a value the environment carries IS the answer: setup
 	// never re-asks what this invocation already named. Only a value found without being asked
 	// for (the config file) earns a keep question, and --yes answers it with keep.
-	const file = options.file ?? {};
-	const currentHost = flags.hostUrl ?? env.HERALD_HOST_URL ?? env.ARTIFACT_HOST_URL ?? file.host;
+	const currentHost = flags.hostUrl ?? env.HERALD_HOST_URL ?? env.ARTIFACT_HOST_URL ?? config.host;
 	let hostUrl = currentHost;
 	if (hostUrl && !flags.hostUrl) {
-		const keep = question(`host: keep ${normalizeHostUrl(hostUrl)}?`, ["yes", "no"]);
+		const keep = yes ? "yes" : question(`host: keep ${normalizeHostUrl(hostUrl)}?`, ["yes", "no"]);
 		if (keep === "no") hostUrl = undefined;
 	}
 	if (!hostUrl) {
@@ -223,10 +229,10 @@ export async function runSetup(options: {
 	config.host = normalized;
 
 	// Step 2 — label. Same rule: a flag or an environment value is the answer, not a question.
-	const currentLabel = flags.label ?? env.HERALD_AGENT_LABEL ?? env.PI_AGENT_LABEL ?? file.label;
+	const currentLabel = flags.label ?? env.HERALD_AGENT_LABEL ?? env.PI_AGENT_LABEL ?? config.label;
 	let label = currentLabel;
 	if (label && !flags.label && !env.HERALD_AGENT_LABEL && !env.PI_AGENT_LABEL) {
-		const keep = question(`label: keep ${label}?`, ["yes", "change"]);
+		const keep = yes ? "yes" : question(`label: keep ${label}?`, ["yes", "change"]);
 		if (keep === "change") label = undefined;
 	}
 	if (!label) {
@@ -246,7 +252,7 @@ export async function runSetup(options: {
 	const installed: string[] = [];
 	const sourceDir = skillsSourceDir(options.cliPath);
 	const found = discoverHarnesses(env);
-	const skillChoice = flags.skills ?? (options.yes ? "all" : undefined);
+	const skillChoice = flags.skills ?? (yes ? "all" : undefined);
 	for (const { spec, skillsDir } of found) {
 		const skipReason = spec.skip?.(env);
 		if (skipReason) {
@@ -271,20 +277,23 @@ export async function runSetup(options: {
 	}
 	if (found.length === 0) lines.push("no harness found (looked for ~/.claude, ~/.codex, ~/.pi/agent, ~/.cursor) — nothing to install into");
 
-	// Step 4 — the hook offer (Claude Code only, today).
+	// Step 4 — the hook offer (Claude Code only, today). An accepted offer sets installHook;
+	// the caller runs the real installer, so the offer's yes does the whole job.
 	const hookBoards = flags.boards.length > 0 ? flags.boards : ["acp-board"];
+	let installHook = false;
 	if (flags.hook === true) {
-		lines.push(`hook: install claude-code for boards ${hookBoards.join(", ")} (run: herald hook install claude-code ${hookBoards.map((board) => `--board ${board}`).join(" ")})`);
+		installHook = true;
 	} else if (flags.hook !== false) {
-		const answer = question("install the claude-code Stop hook? (boards: " + hookBoards.join(", ") + ")", ["yes", "no"]);
-		if (answer === "yes") {
-			lines.push(`hook: install claude-code for boards ${hookBoards.join(", ")} (run: herald hook install claude-code ${hookBoards.map((board) => `--board ${board}`).join(" ")})`);
-		} else {
-			lines.push("hook: not installed (you said no) — claude-code will not hear the board without it");
-		}
+		const answer = yes ? "yes" : question("install the claude-code Stop hook? (boards: " + hookBoards.join(", ") + ")", ["yes", "no"]);
+		installHook = answer === "yes";
+	}
+	if (installHook) {
+		lines.push(`hook: installing the claude-code Stop hook for boards ${hookBoards.join(", ")}`);
+	} else {
+		lines.push("hook: not installed — claude-code will not hear the board without it");
 	}
 
-	return { lines, config, hookBoards, installed };
+	return { lines, config, hookBoards, installHook, installed };
 }
 
 /**

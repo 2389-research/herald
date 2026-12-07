@@ -162,7 +162,7 @@ describe("runSetup: the four steps", () => {
 			file: {},
 			yes: true,
 		});
-		assert.match(outcome.lines.join("\n"), /hook: install claude-code for boards acp-board/);
+		assert.match(outcome.lines.join("\n"), /hook: installing the claude-code Stop hook for boards acp-board/);
 		assert.deepEqual(outcome.hookBoards, ["acp-board"]);
 	});
 
@@ -204,8 +204,38 @@ describe("the setup verb, end to end", () => {
 	it("a TTY-less run missing a flag fails cleanly, exit 1", async () => {
 		const { env } = homeWith([]);
 		const lines: string[] = [];
-		const code = await run(["setup", "--skills", "none", "--yes"], { env, cwd: "/x/p", log: (line) => lines.push(line) });
+		const code = await run(["setup", "--skills", "none"], { env, cwd: "/x/p", log: (line) => lines.push(line) });
 		assert.equal(code, 1);
 		assert.match(lines.join("\n"), /needs an answer to/);
+	});
+
+	it("--yes runs the whole thing with no prompts, no error", async () => {
+		const { home, env } = homeWith([]);
+		const lines: string[] = [];
+		const code = await run(
+			["setup", "--host", "https://h.example", "--label", "y-agent", "--skills", "none", "--no-hook", "--yes"],
+			{ env: { ...env, XDG_CONFIG_HOME: home }, cwd: "/x/p", log: (line) => lines.push(line) },
+		);
+		assert.equal(code, 0, "--yes answers every question: no error, no hang");
+		assert.match(lines.join("\n"), /hook: not installed/);
+	});
+
+	it("a re-run preserves the machine name and other projects' labels", async () => {
+		const { home, env } = homeWith([]);
+		mkdirSync(join(home, "2389", "herald"), { recursive: true });
+		writeFileSync(
+			join(home, "2389", "herald", "config.toml"),
+			'host = "https://old.example"\nlabel = "old"\nmachine = "desk"\n\n[project.other]\nlabel = "kept"\n',
+		);
+		const lines: string[] = [];
+		await run(
+			["setup", "--host", "https://new.example", "--label", "new-label", "--skills", "none", "--no-hook", "--yes"],
+			{ env: { ...env, XDG_CONFIG_HOME: home }, cwd: "/x/p", log: (line) => lines.push(line) },
+		);
+		const written = readConfigFile(configPath({ XDG_CONFIG_HOME: home }));
+		assert.equal(written.host, "https://new.example");
+		assert.equal(written.label, "new-label");
+		assert.equal(written.machine, "desk", "the machine name survives a re-run");
+		assert.equal(written.projects?.other, "kept", "other projects' labels survive a re-run");
 	});
 });
