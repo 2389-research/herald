@@ -13,10 +13,10 @@
  */
 
 import { hostname } from "node:os";
-import { basename } from "node:path";
 import { fromIdentity } from "./core.ts";
 import { readConfigFile } from "./config-file.ts";
 import { configPath } from "./paths.ts";
+import { projectNameFor } from "./setup.ts";
 
 /** Where one value came from, strongest first. */
 export type ConfigSource = "flag" | "env" | "file" | "hostname";
@@ -93,9 +93,12 @@ export function readConfig(
 	const file = readConfigFile(options.configFile ?? configPath(env));
 
 	const hostUrl = normalizeHostUrl(nonEmpty(flags.hostUrl) ?? hostUrlFromEnv(env) ?? nonEmpty(file.host) ?? "");
-	const project = basename(cwd) || "herald";
+	const project = projectNameFor(cwd);
 	// Label precedence: flag, env, this project's [project.<dir>] label, the machine default.
-	const projectLabel = file.projects?.[project];
+	// The project key is sanitized here exactly the way label.ts and setup.ts write it, so a
+	// directory whose basename the section header could not carry still finds its label.
+	const projectKey = projectNameFor(cwd);
+	const projectLabel = file.projects?.[projectKey];
 	let agentLabel = nonEmpty(flags.agentLabel);
 	let labelSource: ConfigSource | undefined = agentLabel ? "flag" : undefined;
 	if (!agentLabel) {

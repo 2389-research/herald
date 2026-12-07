@@ -24,7 +24,6 @@ import { labelLayers, labelSet, labelShowLines, labelIdentityAfter } from "./lab
 import { readConfigFile, writeConfigFile } from "./config-file.ts";
 import { runSetup, projectNameFor } from "./setup.ts";
 import { fileURLToPath } from "node:url";
-import { createInterface } from "node:readline";
 import { configPath } from "./paths.ts";
 import {
 	ACP_STATES,
@@ -253,32 +252,38 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 			const env = ctx.env ?? process.env;
 			const path = configPath(env);
 			const yes = args.flags["--yes"] === "";
-			const outcome = await runSetup({
-				env,
-				cwd: ctx.cwd ?? process.cwd(),
-				flags: {
-					hostUrl: args.flags["--host"],
-					label: args.flags["--label"],
-					boards: args.boards,
-					skills: args.flags["--skills"],
-					hook: args.flags["--hook"] === "" ? true : args.flags["--no-hook"] === "" ? false : undefined,
-					yes,
-					force: args.force,
-				},
-				host: ctx.host,
-				file: readConfigFile(path),
-				answers: ctx.answers ?? (process.stdin.isTTY ? interactiveAnswers() : undefined),
-				yes,
-				cliPath: cliFileUrl(),
-			});
-			writeConfigFile(path, outcome.config);
-			for (const line of outcome.lines) log(line);
-			// An accepted hook offer installs right here: setup is the whole path, not a hint sheet.
-			if (outcome.installHook) {
-				for (const line of hookLines("install", "claude-code", { env, boards: outcome.hookBoards })) log(line);
+			const answers = ctx.answers ?? (process.stdin.isTTY ? interactiveAnswers() : undefined);
+			try {
+				const outcome = await runSetup({
+					env,
+					cwd: ctx.cwd ?? process.cwd(),
+					flags: {
+						hostUrl: args.flags["--host"],
+						label: args.flags["--label"],
+						boards: args.boards,
+						skills: args.flags["--skills"],
+						hook: args.flags["--hook"] === "" ? true : args.flags["--no-hook"] === "" ? false : undefined,
+						yes,
+						force: args.force,
+					},
+					host: ctx.host,
+					file: readConfigFile(path),
+					answers,
+					cliPath: cliFileUrl(),
+				});
+				writeConfigFile(path, outcome.config);
+				for (const line of outcome.lines) log(line);
+				// An accepted hook offer installs right here: setup is the whole path, not a hint sheet.
+				if (outcome.installHook) {
+					for (const line of hookLines("install", "claude-code", { env, boards: outcome.hookBoards })) log(line);
+				}
+				log(`config: wrote ${path} (host ${outcome.config.host}, label ${outcome.config.label})`);
+				return 0;
+			} finally {
+				// Setup's questions are over, failed or not: end stdin's only active handle so the
+				// process can exit instead of waiting on an interface nobody reads again.
+				(answers as AnswerWithClose | undefined)?.close?.();
 			}
-			log(`config: wrote ${path} (host ${outcome.config.host}, label ${outcome.config.label})`);
-			return 0;
 		}
 		if (args.command === "label") {
 			// Like init, label owns the config file: it reads and writes it before the normal config
@@ -781,14 +786,52 @@ if (invoked && import.meta.url === pathToFileURL(invoked).href) {
  * first option (the default). A test injects `answers` instead of ever reaching this.
  */
 function interactiveAnswers(): (question: string, options: string[]) => Promise<string> {
-	// Imported at the top like every other module: ESM has no require, and this file is one.
-	const rl = createInterface({ input: process.stdin, terminal: false });
-	const nextLine = (): Promise<string> => new Promise((resolve) => rl.once("line", resolve));
-	return async (question, options) => {
+	// Raw stdin, no readline: readline's line editor re-delivers buffered lines when a prompt is
+	// written outside it, which made answers lag one question behind in a real pty. Splitting the
+	// raw stream on newlines is one rule with no editor behind it.
+	const queue: string[] = [];
+	let buffer = "";
+	process.stdin.setEncoding("utf8");
+	process.stdin.on("data", (chunk: string) => {
+		if (envDebug()) console.error(`herald: [stdin] raw chunk: ${JSON.stringify(chunk)}`);
+		buffer += chunk;
+		let newlineAt = buffer.indexOf("\n");
+		while (newlineAt !== -1) {
+			// A pty delivers \n for Enter (the \r is the return key's carriage half); strip it.
+			let line = buffer.slice(0, newlineAt);
+			if (line.endsWith("\r")) line = line.slice(0, -1);
+			buffer = buffer.slice(newlineAt + 1);
+			if (envDebug()) console.error(`herald: [stdin] line event: ${JSON.stringify(line)}`);
+			queue.push(line);
+			newlineAt = buffer.indexOf("\n");
+		}
+	});
+	const nextLine = async (): Promise<string> => {
+		while (queue.length === 0) {
+			if (process.stdin.readableEnded || process.stdin.destroyed) {
+				// The answer stream ended (a script that piped fewer lines than questions): take the
+				// question's default rather than dying mid-setup.
+				return "";
+			}
+			await new Promise((resolve) => setImmediate(resolve));
+		}
+		return queue.shift()!;
+	};
+	const answer = async (question: string, options: string[]) => {
 		process.stdout.write(`${question}${options.length > 0 ? ` [${options[0]}]` : ""} `);
 		const line = (await nextLine()).trim();
 		return line || options[0]!;
 	};
+	// Expose the closer so the CLI can end stdin's only active handle when setup is done —
+	// otherwise the process hangs after its receipt, waiting on an interface nobody reads.
+	(answer as AnswerWithClose).close = () => process.stdin.pause();
+	return answer;
+}
+
+/** An interactive answerer that can be closed when the run that opened it is over. */
+interface AnswerWithClose {
+	(question: string, options: string[]): Promise<string>;
+	close?: () => void;
 }
 
 /** The CLI file setup resolves its skill source from: this running file, when known. */
@@ -796,4 +839,9 @@ function cliFileUrl(): string {
 	const entry = process.argv[1];
 	if (entry) return entry;
 	return fileURLToPath(new URL("./cli.js", import.meta.url));
+}
+
+/** Debug logging for the interactive answerer's stdin events: set HERALD_DEBUG to see them. */
+function envDebug(): boolean {
+	return process.env.HERALD_DEBUG === "1" || process.env.HERALD_DEBUG === "true";
 }

@@ -224,7 +224,7 @@ export async function runSetup(options: {
 	const currentHost = flags.hostUrl ?? env.HERALD_HOST_URL ?? env.ARTIFACT_HOST_URL ?? config.host;
 	let hostUrl = currentHost;
 	if (hostUrl && !flags.hostUrl) {
-		const keep = yes ? "yes" : question(`host: keep ${normalizeHostUrl(hostUrl)}?`, ["yes", "no"]);
+		const keep = yes ? "yes" : await question(`host: keep ${normalizeHostUrl(hostUrl)}?`, ["yes", "no"]);
 		if (keep === "no") hostUrl = undefined;
 	}
 	if (!hostUrl) {
@@ -239,7 +239,7 @@ export async function runSetup(options: {
 	const currentLabel = flags.label ?? env.HERALD_AGENT_LABEL ?? env.PI_AGENT_LABEL ?? config.label;
 	let label = currentLabel;
 	if (label && !flags.label && !env.HERALD_AGENT_LABEL && !env.PI_AGENT_LABEL) {
-		const keep = yes ? "yes" : question(`label: keep ${label}?`, ["yes", "change"]);
+		const keep = yes ? "yes" : await question(`label: keep ${label}?`, ["yes", "change"]);
 		if (keep === "change") label = undefined;
 	}
 	if (!label) {
