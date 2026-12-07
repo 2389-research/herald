@@ -16,7 +16,7 @@ import { hostname } from "node:os";
 import { fromIdentity } from "./core.ts";
 import { readConfigFile } from "./config-file.ts";
 import { configPath } from "./paths.ts";
-import { projectNameFor } from "./setup.ts";
+import { projectNameFor, rawProjectName } from "./setup.ts";
 
 /** Where one value came from, strongest first. */
 export type ConfigSource = "flag" | "env" | "file" | "hostname";
@@ -93,10 +93,11 @@ export function readConfig(
 	const file = readConfigFile(options.configFile ?? configPath(env));
 
 	const hostUrl = normalizeHostUrl(nonEmpty(flags.hostUrl) ?? hostUrlFromEnv(env) ?? nonEmpty(file.host) ?? "");
-	const project = projectNameFor(cwd);
+	// The identity's project part is the directory's own name — the identity charset is what
+	// identityProblem accepts (it includes + and :), never the section key's encoding. The
+	// encoded key is only for reading and writing [project.<key>] sections.
+	const project = rawProjectName(cwd);
 	// Label precedence: flag, env, this project's [project.<dir>] label, the machine default.
-	// The project key is sanitized here exactly the way label.ts and setup.ts write it, so a
-	// directory whose basename the section header could not carry still finds its label.
 	const projectKey = projectNameFor(cwd);
 	const projectLabel = file.projects?.[projectKey];
 	let agentLabel = nonEmpty(flags.agentLabel);

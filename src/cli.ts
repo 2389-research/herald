@@ -22,7 +22,7 @@ import { hookLines } from "./hooks.ts";
 import { initConfigFile } from "./init.ts";
 import { labelLayers, labelSet, labelShowLines } from "./label.ts";
 import { readConfigFile, writeConfigFile } from "./config-file.ts";
-import { runSetup, projectNameFor } from "./setup.ts";
+import { runSetup, projectNameFor, rawProjectName } from "./setup.ts";
 import { fileURLToPath } from "node:url";
 import { configPath } from "./paths.ts";
 import {
@@ -300,7 +300,8 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 			const path = configPath(env);
 			const file = readConfigFile(path);
 			const cwd = ctx.cwd ?? process.cwd();
-			const project = projectNameFor(cwd);
+			const project = rawProjectName(cwd);
+			const projectKey = projectNameFor(cwd);
 			const set = args.positional[0];
 			if (!set) {
 				const config = readConfig(env, { cwd, configFile: path, flags: {} });
@@ -309,7 +310,7 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 				return 0;
 			}
 			const machineWide = args.flags["--machine"] === "";
-			const { values, lines } = labelSet({ name: set, machineWide, project, file, path });
+			const { values, lines } = labelSet({ name: set, machineWide, project, projectKey, file, path });
 			writeConfigFile(path, values);
 			for (const line of lines) log(line);
 			// Resolve the identity the way any later command will: through the full precedence chain

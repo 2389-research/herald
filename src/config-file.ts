@@ -47,6 +47,7 @@ const VALUE_LINE = /^([a-z]+)[ \t]*=[ \t]*"([^"\\]*)"[ \t]*$/;
  */
 export function parseConfigFile(text: string, path: string): HeraldConfigFile {
 	const values: HeraldConfigFile = {};
+	const seenProjects = new Set<string>(); // every header seen, empty sections included
 	let project: string | undefined;
 	const lines = text.split(/\r?\n/);
 	for (let index = 0; index < lines.length; index++) {
@@ -56,13 +57,12 @@ export function parseConfigFile(text: string, path: string): HeraldConfigFile {
 		const projectHeader = PROJECT_LINE.exec(line);
 		if (projectHeader) {
 			project = projectHeader[1]!;
-			values.projects ??= Object.create(null) as Record<string, string>;
-			if (Object.prototype.hasOwnProperty.call(values.projects, project) && values.projects[project] !== "") {
+			// One section per project: a repeated header is a duplicate whether or not its label
+			// line has arrived — the seen set tracks headers, the map tracks values.
+			if (seenProjects.has(project)) {
 				throw new ConfigFileError(`${where}: "[project.${project}]" appears twice`);
 			}
-			if (!Object.prototype.hasOwnProperty.call(values.projects, project)) {
-				values.projects[project] = ""; // reserved; filled by the section's label line
-			}
+			seenProjects.add(project);
 			continue;
 		}
 		if (line.startsWith("[")) {
@@ -79,11 +79,8 @@ export function parseConfigFile(text: string, path: string): HeraldConfigFile {
 		const key = match[1]!;
 		if (project !== undefined) {
 			if (key !== "label") throw new ConfigFileError(`${where}: a [project.*] section carries only "label"`);
-			// A second label line is a duplicate whether the first value was empty or not: track the
-			// slot with an empty-string sentinel (the header reserves ""), not the value's truthiness.
-			const filled = Object.prototype.hasOwnProperty.call(values.projects, project) && values.projects![project] !== "";
-			const reserved = Object.prototype.hasOwnProperty.call(values.projects, project) && values.projects![project] === "";
-			if (filled || (reserved && match[2] === "")) {
+			values.projects ??= Object.create(null) as Record<string, string>;
+			if (Object.prototype.hasOwnProperty.call(values.projects, project)) {
 				throw new ConfigFileError(`${where}: "label" is set twice in [project.${project}]`);
 			}
 			values.projects![project] = match[2]!;

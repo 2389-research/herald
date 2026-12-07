@@ -56,7 +56,7 @@ describe("labelLayers: the precedence chain, named", () => {
 describe("labelSet: writing the config file", () => {
 	it("sets this project's section and leaves other projects alone", () => {
 		const file = parseConfigFile('label = "machine-default"\n[project.other]\nlabel = "kept"\n', "/x");
-		const { values, lines } = labelSet({ name: "new-label", machineWide: false, project: "herald", file, path: "/x/config.toml" });
+		const { values, lines } = labelSet({ name: "new-label", machineWide: false, project: "herald", projectKey: "herald", file, path: "/x/config.toml" });
 		assert.equal(values.projects!.herald, "new-label");
 		assert.equal(values.projects!.other, "kept");
 		assert.equal(values.label, "machine-default");
@@ -65,21 +65,21 @@ describe("labelSet: writing the config file", () => {
 
 	it("--machine sets the machine default and touches no project section", () => {
 		const file = parseConfigFile('[project.other]\nlabel = "kept"\n', "/x");
-		const { values, lines } = labelSet({ name: "machine-label", machineWide: true, project: "herald", file, path: "/x/config.toml" });
+		const { values, lines } = labelSet({ name: "machine-label", machineWide: true, project: "herald", projectKey: "herald", file, path: "/x/config.toml" });
 		assert.equal(values.label, "machine-label");
 		assert.deepEqual(values.projects, { other: "kept" });
 		assert.match(lines[0]!, /machine default to "machine-label"/);
 	});
 
 	it("refuses a label the host would reject", () => {
-		assert.throws(() => labelSet({ name: "Bad Label!", machineWide: false, project: "p", file: {}, path: "/x" }), /lowercase \[a-z0-9\._-\]/);
+		assert.throws(() => labelSet({ name: "Bad Label!", machineWide: false, project: "p", projectKey: "p", file: {}, path: "/x" }), /lowercase \[a-z0-9\._-\]/);
 	});
 
 	it("the written file parses back to the same values", () => {
 		const home = tmpHome();
 		const path = fileIn(home);
 		const file = readConfigFile(path);
-		const { values } = labelSet({ name: "round-trip", machineWide: false, project: "herald", file, path });
+		const { values } = labelSet({ name: "round-trip", machineWide: false, project: "herald", projectKey: "herald", file, path });
 		writeConfigFile(path, values);
 		const reread = readConfigFile(path);
 		assert.deepEqual({ ...reread, projects: reread.projects ? { ...reread.projects } : undefined }, { ...values, projects: values.projects ? { ...values.projects } : undefined });

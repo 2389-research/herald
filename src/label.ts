@@ -11,6 +11,7 @@
 
 import { agentLabelFromEnv, type HeraldConfigFile } from "./config-deps.ts";
 import { projectNameFor } from "./setup.ts";
+
 import type { ConfigSource } from "./config.ts";
 import { labelProblem, fromIdentity } from "./core.ts";
 
@@ -30,7 +31,8 @@ export function labelLayers(options: {
 	env: Record<string, string | undefined>;
 	file: HeraldConfigFile;
 }): { layers: LabelLayer[]; winner?: LabelLayer } {
-	const project = projectNameFor(options.cwd);	const layers: LabelLayer[] = [
+	const projectKey = projectNameFor(options.cwd);
+	const layers: LabelLayer[] = [
 		{
 			source: "flag",
 			value: options.flags.agentLabel?.trim() || undefined,
@@ -43,8 +45,8 @@ export function labelLayers(options: {
 		},
 		{
 			source: "file",
-			value: options.file.projects?.[project],
-			detail: `[project.${project}] in the config file (this directory only)`,
+			value: options.file.projects?.[projectKey],
+			detail: `[project.${projectKey}] in the config file (this directory only)`,
 		},
 		{
 			source: "file",
@@ -88,6 +90,7 @@ export function labelSet(options: {
 	name: string;
 	machineWide: boolean;
 	project: string;
+	projectKey: string;
 	file: HeraldConfigFile;
 	path: string;
 }): { values: HeraldConfigFile; lines: string[] } {
@@ -100,11 +103,11 @@ export function labelSet(options: {
 			lines: [`label: set the machine default to "${options.name}" (${options.path})`],
 		};
 	}
-	values.projects = { ...(values.projects ?? {}), [options.project]: options.name };
+	values.projects = { ...(values.projects ?? Object.create(null)), [options.projectKey]: options.name };
 	return {
 		values,
 		lines: [
-			`label: set [project.${options.project}] to "${options.name}" (${options.path})`,
+			`label: set [project.${options.projectKey}] to "${options.name}" (${options.path})`,
 			`  other directories on this machine keep their own labels`,
 		],
 	};

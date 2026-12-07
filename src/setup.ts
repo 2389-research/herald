@@ -126,7 +126,15 @@ export function skillCopyProblem(
  * directories can never share one section, and `c++` keeps the identity it already had.
  */
 export function projectNameFor(cwdOrName: string): string {
-	const name = cwdOrName.split("/").filter(Boolean).pop() || "herald";
+	return percentEncodeProject(rawProjectName(cwdOrName));
+}
+
+/** The directory's own name, unencoded: what an identity's project part carries. */
+export function rawProjectName(cwdOrName: string): string {
+	return cwdOrName.split("/").filter(Boolean).pop() || "herald";
+}
+
+function percentEncodeProject(name: string): string {
 	return name.replace(/([^A-Za-z0-9._-])/g, (_, char: string) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`) || "herald";
 }
 
