@@ -302,8 +302,10 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 			const projectKey = projectNameFor(cwd);
 			const set = args.positional[0];
 			if (!set) {
-				const config = readConfig(env, { cwd, configFile: path, flags: {} });
-				const { layers, winner } = labelLayers({ cwd, flags: {}, env, file });
+				// This invocation's own --label participates, exactly as it would in a write.
+				const flags = { agentLabel: args.flags["--label"] };
+				const config = readConfig(env, { cwd, configFile: path, flags });
+				const { layers, winner } = labelLayers({ cwd, flags, env, file });
 				for (const line of labelShowLines({ identity: config.identity, project, machine: config.machine, layers, winner })) log(line);
 				return 0;
 			}

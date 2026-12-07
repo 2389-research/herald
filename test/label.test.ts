@@ -128,3 +128,12 @@ describe("the label verb, end to end", () => {
 		assert.match(lines.join("\n"), /lowercase/);
 	});
 });
+
+it("the show path honors --label on this invocation", async () => {
+	const home = tmpHome();
+	writeConfig(home, 'label = "machine-default"\n');
+	const lines: string[] = [];
+	await run(["label", "--label", "flag-agent"], { env: { XDG_CONFIG_HOME: home, HERALD_AGENT_LABEL: "env-agent" }, cwd: CWD, log: (line) => lines.push(line) });
+	assert.match(lines.join("\n"), /label: flag-agent/);
+	assert.match(lines.join("\n"), /identity: flag-agent@herald@/);
+});
