@@ -10,6 +10,7 @@
  */
 
 import { agentLabelFromEnv, type HeraldConfigFile } from "./config-deps.ts";
+import { projectNameFor } from "./setup.ts";
 import type { ConfigSource } from "./config.ts";
 import { labelProblem, fromIdentity } from "./core.ts";
 
@@ -29,7 +30,7 @@ export function labelLayers(options: {
 	env: Record<string, string | undefined>;
 	file: HeraldConfigFile;
 }): { layers: LabelLayer[]; winner?: LabelLayer } {
-	const project = options.cwd.split("/").filter(Boolean).pop() || "herald";	const layers: LabelLayer[] = [
+	const project = projectNameFor(options.cwd);	const layers: LabelLayer[] = [
 		{
 			source: "flag",
 			value: options.flags.agentLabel?.trim() || undefined,

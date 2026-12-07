@@ -119,6 +119,13 @@ export function skillCopyProblem(
 	return `the "${skill}" already at ${destination} differs from the copy at ${source} — pass --force to overwrite it`;
 }
 
+/** The project name as the config file stores it: a store key, same charset as a label. */
+export function projectNameFor(cwdOrName: string): string {
+	const name = cwdOrName.split("/").filter(Boolean).pop() || "herald";
+	const sanitized = name.replace(/[^A-Za-z0-9._-]/g, "-").replace(/^-+|-+$/g, "");
+	return sanitized || "herald";
+}
+
 /** One skill copy: the lines to print. Existing identical copies renew silently. */
 export function copySkill(sourceDir: string, destinationDir: string, skill: string): string[] {
 	const source = join(sourceDir, skill);
@@ -177,8 +184,8 @@ export interface SetupOutcome {
 	installed: string[];
 }
 
-/** A scripted prompt answerer: each question in order, answered without a TTY. */
-export type Answers = (question: string, options: string[]) => string;
+/** A scripted prompt answerer: each question in order, answered without a TTY. May be async. */
+export type Answers = (question: string, options: string[]) => string | Promise<string>;
 
 /** The whole setup, driven by `answers` (the CLI's interactive path) or all-flags (headless). */
 export async function runSetup(options: {
@@ -221,7 +228,7 @@ export async function runSetup(options: {
 		if (keep === "no") hostUrl = undefined;
 	}
 	if (!hostUrl) {
-		hostUrl = question("host url", ["https://artifacts.folk-fujita.ts.net"]);
+		hostUrl = await question("host url", ["https://artifacts.folk-fujita.ts.net"]);
 	}
 	const normalized = normalizeHostUrl(hostUrl);
 	const urlProblem = baseUrlProblem(normalized);
@@ -239,10 +246,10 @@ export async function runSetup(options: {
 		const who = host ? await host.whoami().catch(() => undefined) : undefined;
 		const candidates = labelCandidates({
 			login: typeof who?.login === "string" ? who.login : undefined,
-			project: options.cwd.split("/").filter(Boolean).pop() || "herald",
+			project: projectNameFor(options.cwd),
 			seed: `${normalized}:${options.cwd}`,
 		});
-		label = question(`label (candidates: ${candidates.join(", ")})`, candidates);
+		label = await question(`label (candidates: ${candidates.join(", ")})`, candidates);
 	}
 	const labelProblemText = labelProblem(label);
 	if (labelProblemText) throw new Error(labelProblemText);
@@ -259,7 +266,7 @@ export async function runSetup(options: {
 			lines.push(`${spec.name}: skipped — ${skipReason}`);
 			continue;
 		}
-		const answer = skillChoice === "all" ? "yes" : skillChoice === "none" ? "no" : question(`install herald skills for ${spec.name} into ${skillsDir}?`, ["yes", "no"]);
+		const answer = skillChoice === "all" ? "yes" : skillChoice === "none" ? "no" : await question(`install herald skills for ${spec.name} into ${skillsDir}?`, ["yes", "no"]);
 		if (answer !== "yes") {
 			lines.push(`${spec.name}: skills not installed (you said no)`);
 			continue;
@@ -284,7 +291,7 @@ export async function runSetup(options: {
 	if (flags.hook === true) {
 		installHook = true;
 	} else if (flags.hook !== false) {
-		const answer = yes ? "yes" : question("install the claude-code Stop hook? (boards: " + hookBoards.join(", ") + ")", ["yes", "no"]);
+		const answer = yes ? "yes" : await question("install the claude-code Stop hook? (boards: " + hookBoards.join(", ") + ")", ["yes", "no"]);
 		installHook = answer === "yes";
 	}
 	if (installHook) {
@@ -300,7 +307,7 @@ export async function runSetup(options: {
  * A prompt comes from the answerer, the yes-everything default (the first option), or refuses:
  * the headless contract.
  */
-function promptOf(answers: Answers | undefined, yesAll: boolean): (question: string, options: string[]) => string {
+function promptOf(answers: Answers | undefined, yesAll: boolean): (question: string, options: string[]) => string | Promise<string> {
 	if (answers) {
 		return (text, options) => {
 			process.stdout.write(`${text}: `);

@@ -22,8 +22,9 @@ import { hookLines } from "./hooks.ts";
 import { initConfigFile } from "./init.ts";
 import { labelLayers, labelSet, labelShowLines, labelIdentityAfter } from "./label.ts";
 import { readConfigFile, writeConfigFile } from "./config-file.ts";
-import { runSetup } from "./setup.ts";
+import { runSetup, projectNameFor } from "./setup.ts";
 import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline";
 import { configPath } from "./paths.ts";
 import {
 	ACP_STATES,
@@ -286,7 +287,7 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 			const path = configPath(env);
 			const file = readConfigFile(path);
 			const cwd = ctx.cwd ?? process.cwd();
-			const project = cwd.split("/").filter(Boolean).pop() || "herald";
+			const project = projectNameFor(cwd);
 			const set = args.positional[0];
 			if (!set) {
 				const config = readConfig(env, { cwd, configFile: path, flags: {} });
@@ -775,25 +776,18 @@ if (invoked && import.meta.url === pathToFileURL(invoked).href) {
 }
 
 /**
- * The interactive answerer: one question at a time, from stdin. Blank takes the first option
- * (the default). Set up once, read line by line; a test injects `answers` instead.
+ * The interactive answerer: one question at a time, from stdin, asynchronously — a blocking wait
+ * would stop the stdin events that carry the answer from ever being processed. Blank takes the
+ * first option (the default). A test injects `answers` instead of ever reaching this.
  */
-function interactiveAnswers(): (question: string, options: string[]) => string {
-	return (question, options) => {
+function interactiveAnswers(): (question: string, options: string[]) => Promise<string> {
+	// Imported at the top like every other module: ESM has no require, and this file is one.
+	const rl = createInterface({ input: process.stdin, terminal: false });
+	const nextLine = (): Promise<string> => new Promise((resolve) => rl.once("line", resolve));
+	return async (question, options) => {
 		process.stdout.write(`${question}${options.length > 0 ? ` [${options[0]}]` : ""} `);
-		let answer = "";
-		let got: Buffer | undefined;
-		while (answer === "") {
-			got = process.stdin.read();
-			if (got) {
-				answer = got.toString().split(/\r?\n/)[0]!.trim();
-				break;
-			}
-			// Nothing buffered yet: an interactive user has not answered. Wait for data instead of
-			// spinning; stdin's readable event is what a readline would block on.
-			 Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-		}
-		return answer || options[0]!;
+		const line = (await nextLine()).trim();
+		return line || options[0]!;
 	};
 }
 

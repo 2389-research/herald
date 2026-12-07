@@ -4,8 +4,8 @@ import { cpSync, mkdirSync, mkdtempSync, writeFileSync, existsSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { discoverHarnesses, labelCandidates, runSetup, skillCopyProblem, skillsSourceDir, SKILL_FOLDERS, loginPrefix, generatedLabelCandidates } from "../src/setup.ts";
-import { readConfigFile } from "../src/config-file.ts";
+import { discoverHarnesses, labelCandidates, runSetup, skillCopyProblem, skillsSourceDir, SKILL_FOLDERS, loginPrefix, generatedLabelCandidates, projectNameFor } from "../src/setup.ts";
+import { readConfigFile, serializeConfigFile, parseConfigFile } from "../src/config-file.ts";
 import { configPath } from "../src/paths.ts";
 import { run } from "../src/cli.ts";
 
@@ -237,5 +237,20 @@ describe("the setup verb, end to end", () => {
 		assert.equal(written.label, "new-label");
 		assert.equal(written.machine, "desk", "the machine name survives a re-run");
 		assert.equal(written.projects?.other, "kept", "other projects' labels survive a re-run");
+	});
+});
+
+describe("projectNameFor: the config key a directory becomes", () => {
+	it("sanitizes characters the section header cannot carry", () => {
+		assert.equal(projectNameFor("/home/x/My Project"), "My-Project");
+		assert.equal(projectNameFor("/home/x/code/"), "code");
+		assert.equal(projectNameFor("/"), "herald");
+		assert.equal(projectNameFor("/home/x/!!!"), "herald", "nothing left after sanitizing falls back");
+	});
+
+	it("a sanitized project name round-trips through the config file", () => {
+		const name = projectNameFor("/home/x/My Project");
+		const text = serializeConfigFile({ label: "x", projects: { [name]: "y" } });
+		assert.deepEqual(parseConfigFile(text, "/x"), { label: "x", projects: { [name]: "y" } });
 	});
 });
