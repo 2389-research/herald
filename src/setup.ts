@@ -271,10 +271,12 @@ export async function runSetup(options: {
 	}
 	const labelProblemText = labelProblem(label);
 	if (labelProblemText) throw new Error(labelProblemText);
-	if (activeProjectLabel !== undefined && activeProjectLabel !== label) {
-		// The project layer is where this directory's label lives: update it, not the machine
-		// default, or every later command here would still answer with the old label.
-		config.projects = { ...(config.projects ?? Object.create(null)), [projectKey]: label };
+	if (activeProjectLabel !== undefined) {
+		// The project layer is where this directory's label lives: update it (even when the value
+		// is unchanged), and leave the machine default alone — it belongs to every OTHER directory.
+		if (config.projects?.[projectKey] !== label) {
+			config.projects = { ...(config.projects ?? Object.create(null)), [projectKey]: label };
+		}
 	} else {
 		config.label = label;
 	}
@@ -332,13 +334,14 @@ export async function runSetup(options: {
  * the headless contract.
  */
 function promptOf(answers: Answers | undefined, yesAll: boolean): (question: string, options: string[]) => string | Promise<string> {
+	// --yes wins over the answerer: the documented no-prompt behavior holds in a terminal too.
+	if (yesAll) return (_text, options) => options[0]!;
 	if (answers) {
 		return (text, options) => {
 			process.stdout.write(`${text}: `);
 			return answers(text, options);
 		};
 	}
-	if (yesAll) return (_text, options) => options[0]!;
 	return (text) => {
 		throw new Error(`herald setup needs an answer to "${text}" — pass the flag that names it, or run setup where a human can answer`);
 	};

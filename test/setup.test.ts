@@ -308,3 +308,40 @@ describe("label candidates survive odd projects", () => {
 		assert.equal(parsed.projects?.constructor, "y");
 	});
 });
+
+describe("the --yes terminal contract and the kept project label", () => {
+	it("a kept project label does not overwrite the machine default", async () => {
+		const source = fakeSkillsSource(mkdtempSync(join(tmpdir(), "herald-src9-")));
+		const root = mkdtempSync(join(tmpdir(), "herald-root5-"));
+		cpSync(source, join(root, "skills"), { recursive: true });
+		const outcome = await runSetup({
+			env: { HOME: tmpHome() },
+			cwd: "/x/p",
+			flags: { hostUrl: "https://h.example", label: "project-label", boards: [], skills: "none", hook: false },
+			cliPath: join(root, "dist", "cli.js"),
+			file: { host: "https://old.example", label: "machine-default", projects: Object.assign(Object.create(null), { p: "project-label" }) },
+			yes: true,
+		});
+		assert.equal(outcome.config.projects?.p, "project-label", "the project layer kept");
+		assert.equal(outcome.config.label, "machine-default", "the machine default untouched");
+	});
+
+	it("--yes takes defaults even when an answerer is wired (a terminal)", async () => {
+		const source = fakeSkillsSource(mkdtempSync(join(tmpdir(), "herald-src10-")));
+		const root = mkdtempSync(join(tmpdir(), "herald-root6-"));
+		cpSync(source, join(root, "skills"), { recursive: true });
+		const outcome = await runSetup({
+			env: { HOME: tmpHome() },
+			cwd: "/x/p",
+			flags: { hostUrl: "https://h.example", label: "y-agent", boards: [], skills: "none", hook: false },
+			cliPath: join(root, "dist", "cli.js"),
+			file: {},
+			answers: () => {
+				throw new Error("the answerer must not be called under --yes");
+			},
+			yes: true,
+		});
+		assert.equal(outcome.config.host, "https://h.example");
+		assert.equal(outcome.config.label, "y-agent");
+	});
+});
