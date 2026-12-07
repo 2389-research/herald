@@ -251,6 +251,60 @@ describe("projectNameFor: the config key a directory becomes", () => {
 	it("a sanitized project name round-trips through the config file", () => {
 		const name = projectNameFor("/home/x/My Project");
 		const text = serializeConfigFile({ label: "x", projects: { [name]: "y" } });
-		assert.deepEqual(parseConfigFile(text, "/x"), { label: "x", projects: { [name]: "y" } });
+		const parsed = parseConfigFile(text, "/x");
+		assert.equal(parsed.label, "x");
+		assert.equal(parsed.projects?.[name], "y");
+	});
+});
+
+describe("setup and the active project label", () => {
+	it("updates the project layer when this directory already carries one", async () => {
+		const source = fakeSkillsSource(mkdtempSync(join(tmpdir(), "herald-src7-")));
+		const root = mkdtempSync(join(tmpdir(), "herald-root3-"));
+		cpSync(source, join(root, "skills"), { recursive: true });
+		const outcome = await runSetup({
+			env: { HOME: tmpHome() },
+			cwd: "/x/mediaserver",
+			flags: { hostUrl: "https://h.example", label: "new-label", boards: [], skills: "none", hook: false },
+			cliPath: join(root, "dist", "cli.js"),
+			file: { host: "https://old.example", label: "machine-default", projects: Object.assign(Object.create(null), { mediaserver: "old" }) },
+			yes: true,
+		});
+		assert.equal(outcome.config.projects?.mediaserver, "new-label", "the project label changed, not the machine default");
+		assert.equal(outcome.config.label, "machine-default", "the machine default stayed");
+	});
+
+	it("writes the machine default when no project label exists here", async () => {
+		const source = fakeSkillsSource(mkdtempSync(join(tmpdir(), "herald-src8-")));
+		const root = mkdtempSync(join(tmpdir(), "herald-root4-"));
+		cpSync(source, join(root, "skills"), { recursive: true });
+		const outcome = await runSetup({
+			env: { HOME: tmpHome() },
+			cwd: "/x/fresh-repo",
+			flags: { hostUrl: "https://h.example", label: "chosen", boards: [], skills: "none", hook: false },
+			cliPath: join(root, "dist", "cli.js"),
+			file: { host: "https://old.example", label: "machine-default" },
+			yes: true,
+		});
+		assert.equal(outcome.config.label, "chosen");
+		assert.equal(outcome.config.projects, undefined);
+	});
+});
+
+describe("label candidates survive odd projects", () => {
+	it("a mixed-case or overlong project still yields viable candidates", () => {
+		const candidates = labelCandidates({ project: "MyProject", seed: "s" });
+		assert.ok(candidates.length >= 2, `got ${JSON.stringify(candidates)}`);
+		for (const candidate of candidates) assert.match(candidate, /^[a-z0-9][a-z0-9._-]{0,31}$/);
+		const long = labelCandidates({ project: "a-very-long-project-name-that-exceeds-labels", seed: "s" });
+		for (const candidate of long) assert.ok(candidate.length <= 32, `${candidate} is ${candidate.length} long`);
+	});
+
+	it("a project named like an Object property cannot poison the config", () => {
+		const name = projectNameFor("/home/x/constructor");
+		assert.equal(name, "constructor");
+		const text = serializeConfigFile({ label: "x", projects: { [name]: "y" } });
+		const parsed = parseConfigFile(text, "/x");
+		assert.equal(parsed.projects?.constructor, "y");
 	});
 });

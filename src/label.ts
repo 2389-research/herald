@@ -93,8 +93,7 @@ export function labelSet(options: {
 }): { values: HeraldConfigFile; lines: string[] } {
 	const problem = labelProblem(options.name);
 	if (problem) throw new Error(problem);
-	const values: HeraldConfigFile = { ...options.file, projects: options.file.projects ? { ...options.file.projects } : undefined };
-	if (options.machineWide) {
+	const values: HeraldConfigFile = { ...options.file, projects: options.file.projects ? { ...options.file.projects } : undefined };	if (options.machineWide) {
 		values.label = options.name;
 		return {
 			values,

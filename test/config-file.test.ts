@@ -225,8 +225,11 @@ describe("precedence: flag, then env, then file, then derived", () => {
 describe("the config file: project label sections", () => {
 	it("parses a [project.<name>] section's label and round-trips it through the writer", () => {
 		const values = parseConfigFile('host = "https://h.example"\n[project.mediaserver]\nlabel = "clint-media"\n', "/x/config.toml");
-		assert.deepEqual(values, { host: "https://h.example", projects: { mediaserver: "clint-media" } });
-		assert.deepEqual(parseConfigFile(serializeConfigFile(values), "/x/config.toml"), values);
+		assert.equal(values.host, "https://h.example");
+		assert.deepEqual(Object.assign({}, values.projects), { mediaserver: "clint-media" });
+		const round = parseConfigFile(serializeConfigFile(values), "/x/config.toml");
+		assert.equal(round.host, values.host);
+		assert.deepEqual(Object.assign({}, round.projects), Object.assign({}, values.projects));
 	});
 
 	it("carries several project sections and preserves unknown keys on rewrite", () => {

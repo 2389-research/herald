@@ -81,7 +81,8 @@ describe("labelSet: writing the config file", () => {
 		const file = readConfigFile(path);
 		const { values } = labelSet({ name: "round-trip", machineWide: false, project: "herald", file, path });
 		writeConfigFile(path, values);
-		assert.deepEqual(readConfigFile(path), values);
+		const reread = readConfigFile(path);
+		assert.deepEqual({ ...reread, projects: reread.projects ? { ...reread.projects } : undefined }, { ...values, projects: values.projects ? { ...values.projects } : undefined });
 	});
 });
 

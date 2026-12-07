@@ -152,14 +152,27 @@ export function loginPrefix(login: string | undefined): string | undefined {
 	return head || undefined;
 }
 
-/** The candidates setup proposes for the label question, best first. */
+/** A candidate the host's label rule accepts: sanitized, length-capped, valid — or dropped. */
+function viableLabel(candidate: string | undefined): boolean {
+	if (!candidate) return false;
+	const sanitized = candidate.toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
+	return sanitized.length > 0 && labelProblem(sanitized) === undefined;
+}
+
+/** The candidates setup proposes for the label question, best first, each one the host would take. */
 export function labelCandidates(options: { login?: string; project: string; seed: string }): string[] {
 	const candidates: string[] = [];
 	const fromLogin = loginPrefix(options.login);
 	if (fromLogin) candidates.push(fromLogin);
-	candidates.push(`${options.project}-agent`);
+	// The project-derived candidate: sanitized the way projectNameFor does, then made a valid
+	// label (lowercase) and capped at the label length minus the "-agent" tail it carries.
+	const projectPart = options.project.toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/^-+|-+$/g, "").slice(0, 32 - "-agent".length);
+	if (projectPart) candidates.push(`${projectPart}-agent`);
 	candidates.push(...generatedLabelCandidates(options.seed));
-	return candidates.filter((candidate, index, all) => candidate && all.indexOf(candidate) === index).slice(0, 4);
+	return candidates.filter((candidate, index, all) => {
+		if (!viableLabel(candidate)) return false;
+		return all.indexOf(candidate) === index;
+	}).slice(0, 4);
 }
 
 /** A stable little string hash, for the generated candidates. */
@@ -236,7 +249,12 @@ export async function runSetup(options: {
 	config.host = normalized;
 
 	// Step 2 — label. Same rule: a flag or an environment value is the answer, not a question.
-	const currentLabel = flags.label ?? env.HERALD_AGENT_LABEL ?? env.PI_AGENT_LABEL ?? config.label;
+	// The label a write carries in THIS directory may be a project label, not the machine
+	// default — resolve what this directory actually uses before offering to keep it, and write
+	// the chosen label back into the layer it came from.
+	const projectKey = projectNameFor(options.cwd);
+	const activeProjectLabel = config.projects?.[projectKey];
+	const currentLabel = flags.label ?? env.HERALD_AGENT_LABEL ?? env.PI_AGENT_LABEL ?? activeProjectLabel ?? config.label;
 	let label = currentLabel;
 	if (label && !flags.label && !env.HERALD_AGENT_LABEL && !env.PI_AGENT_LABEL) {
 		const keep = yes ? "yes" : await question(`label: keep ${label}?`, ["yes", "change"]);
@@ -246,14 +264,20 @@ export async function runSetup(options: {
 		const who = host ? await host.whoami().catch(() => undefined) : undefined;
 		const candidates = labelCandidates({
 			login: typeof who?.login === "string" ? who.login : undefined,
-			project: projectNameFor(options.cwd),
+			project: projectKey,
 			seed: `${normalized}:${options.cwd}`,
 		});
 		label = await question(`label (candidates: ${candidates.join(", ")})`, candidates);
 	}
 	const labelProblemText = labelProblem(label);
 	if (labelProblemText) throw new Error(labelProblemText);
-	config.label = label;
+	if (activeProjectLabel !== undefined && activeProjectLabel !== label) {
+		// The project layer is where this directory's label lives: update it, not the machine
+		// default, or every later command here would still answer with the old label.
+		config.projects = { ...(config.projects ?? Object.create(null)), [projectKey]: label };
+	} else {
+		config.label = label;
+	}
 
 	// Step 3 — harness discovery and skill installs.
 	const installed: string[] = [];

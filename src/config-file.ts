@@ -55,8 +55,8 @@ export function parseConfigFile(text: string, path: string): HeraldConfigFile {
 		const projectHeader = PROJECT_LINE.exec(line);
 		if (projectHeader) {
 			project = projectHeader[1]!;
-			values.projects ??= {};
-			if (values.projects[project] !== undefined) {
+			values.projects ??= Object.create(null) as Record<string, string>;
+			if (Object.prototype.hasOwnProperty.call(values.projects, project)) {
 				throw new ConfigFileError(`${where}: "[project.${project}]" appears twice`);
 			}
 			values.projects[project] = ""; // reserved; filled by the section's label line
@@ -76,7 +76,7 @@ export function parseConfigFile(text: string, path: string): HeraldConfigFile {
 		const key = match[1]!;
 		if (project !== undefined) {
 			if (key !== "label") throw new ConfigFileError(`${where}: a [project.*] section carries only "label"`);
-			const current = values.projects![project]!;
+			const current = Object.prototype.hasOwnProperty.call(values.projects, project) ? values.projects![project] : undefined;
 			if (current) throw new ConfigFileError(`${where}: "label" is set twice in [project.${project}]`);
 			values.projects![project] = match[2]!;
 			continue;
@@ -93,10 +93,10 @@ export function parseConfigFile(text: string, path: string): HeraldConfigFile {
 	// A section header with no label line under it is an empty project: drop it, so a reader cannot
 	// mistake it for a label of "".
 	if (values.projects) {
-		for (const [name, label] of Object.entries(values.projects)) {
-			if (label === "") delete values.projects[name];
+		for (const name of Object.getOwnPropertyNames(values.projects)) {
+			if (values.projects[name] === "") delete values.projects[name];
 		}
-		if (Object.keys(values.projects).length === 0) delete values.projects;
+		if (Object.getOwnPropertyNames(values.projects).length === 0) delete values.projects;
 	}
 	return values;
 }
