@@ -12,7 +12,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:f
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ArtifactHost } from "./host.ts";
-import { normalizeHostUrl } from "./config.ts";
+import { agentLabelFromEnv, normalizeHostUrl } from "./config.ts";
 import { baseUrlProblem } from "./host.ts";
 import { labelProblem } from "./core.ts";
 import type { HeraldConfigFile } from "./config-file.ts";
@@ -119,11 +119,15 @@ export function skillCopyProblem(
 	return `the "${skill}" already at ${destination} differs from the copy at ${source} — pass --force to overwrite it`;
 }
 
-/** The project name as the config file stores it: a store key, same charset as a label. */
+/**
+ * The project name as the config file stores it. The identity charset is wider than a section
+ * header's (identityProblem accepts `+` and `:`; a TOML header cannot carry `]` or a bare `+`),
+ * so the key percent-encodes everything outside `[A-Za-z0-9._-]` — reversible, so two different
+ * directories can never share one section, and `c++` keeps the identity it already had.
+ */
 export function projectNameFor(cwdOrName: string): string {
 	const name = cwdOrName.split("/").filter(Boolean).pop() || "herald";
-	const sanitized = name.replace(/[^A-Za-z0-9._-]/g, "-").replace(/^-+|-+$/g, "");
-	return sanitized || "herald";
+	return name.replace(/([^A-Za-z0-9._-])/g, (_, char: string) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`) || "herald";
 }
 
 /** One skill copy: the lines to print. Existing identical copies renew silently. */
@@ -254,9 +258,10 @@ export async function runSetup(options: {
 	// the chosen label back into the layer it came from.
 	const projectKey = projectNameFor(options.cwd);
 	const activeProjectLabel = config.projects?.[projectKey];
-	const currentLabel = flags.label ?? env.HERALD_AGENT_LABEL ?? env.PI_AGENT_LABEL ?? activeProjectLabel ?? config.label;
+	const envLabel = agentLabelFromEnv(env);
+	const currentLabel = flags.label ?? envLabel ?? activeProjectLabel ?? config.label;
 	let label = currentLabel;
-	if (label && !flags.label && !env.HERALD_AGENT_LABEL && !env.PI_AGENT_LABEL) {
+	if (label && !flags.label && !envLabel) {
 		const keep = yes ? "yes" : await question(`label: keep ${label}?`, ["yes", "change"]);
 		if (keep === "change") label = undefined;
 	}

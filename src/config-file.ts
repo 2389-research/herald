@@ -26,8 +26,9 @@ export interface HeraldConfigFile {
 /** The keys the file may set, in the order the writer writes them. */
 const KEYS = ["host", "label", "machine"] as const;
 
-/** A section header: `[project.<name>]`, one project per section. */
-const PROJECT_LINE = /^\[project\.([A-Za-z0-9._-]+)\][ \t]*$/;
+/** A section header: `[project.<key>]`, one project per section. The key is projectNameFor's
+ * reversible encoding, so percent escapes belong to the charset a header may carry. */
+const PROJECT_LINE = /^\[project\.([A-Za-z0-9._% -]*)\][ \t]*$/;
 
 /** A file Herald will not read or write, with the path (and line) the user has to fix. */
 export class ConfigFileError extends Error {
@@ -56,10 +57,12 @@ export function parseConfigFile(text: string, path: string): HeraldConfigFile {
 		if (projectHeader) {
 			project = projectHeader[1]!;
 			values.projects ??= Object.create(null) as Record<string, string>;
-			if (Object.prototype.hasOwnProperty.call(values.projects, project)) {
+			if (Object.prototype.hasOwnProperty.call(values.projects, project) && values.projects[project] !== "") {
 				throw new ConfigFileError(`${where}: "[project.${project}]" appears twice`);
 			}
-			values.projects[project] = ""; // reserved; filled by the section's label line
+			if (!Object.prototype.hasOwnProperty.call(values.projects, project)) {
+				values.projects[project] = ""; // reserved; filled by the section's label line
+			}
 			continue;
 		}
 		if (line.startsWith("[")) {
@@ -76,8 +79,13 @@ export function parseConfigFile(text: string, path: string): HeraldConfigFile {
 		const key = match[1]!;
 		if (project !== undefined) {
 			if (key !== "label") throw new ConfigFileError(`${where}: a [project.*] section carries only "label"`);
-			const current = Object.prototype.hasOwnProperty.call(values.projects, project) ? values.projects![project] : undefined;
-			if (current) throw new ConfigFileError(`${where}: "label" is set twice in [project.${project}]`);
+			// A second label line is a duplicate whether the first value was empty or not: track the
+			// slot with an empty-string sentinel (the header reserves ""), not the value's truthiness.
+			const filled = Object.prototype.hasOwnProperty.call(values.projects, project) && values.projects![project] !== "";
+			const reserved = Object.prototype.hasOwnProperty.call(values.projects, project) && values.projects![project] === "";
+			if (filled || (reserved && match[2] === "")) {
+				throw new ConfigFileError(`${where}: "label" is set twice in [project.${project}]`);
+			}
 			values.projects![project] = match[2]!;
 			continue;
 		}
@@ -85,7 +93,8 @@ export function parseConfigFile(text: string, path: string): HeraldConfigFile {
 			throw new ConfigFileError(
 				`${where}: unknown key "${key}"; this file has ${KEYS.join(", ")} (and [project.<name>] sections)`,
 			);
-		}if (values[key as "host" | "label" | "machine"] !== undefined) {
+		}
+		if (values[key as "host" | "label" | "machine"] !== undefined) {
 			throw new ConfigFileError(`${where}: "${key}" is set twice`);
 		}
 		(values as Record<string, unknown>)[key] = match[2]!;

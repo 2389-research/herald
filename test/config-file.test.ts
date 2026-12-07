@@ -249,6 +249,7 @@ describe("the config file: project label sections", () => {
 		assert.throws(() => parseConfigFile('[project.a]\nhost = "https://h.example"\n', "/x"), /a \[project\.\*\] section carries only "label"/);
 		assert.throws(() => parseConfigFile('[project.a]\nlabel = "x"\nlabel = "y"\n', "/x"), /label" is set twice in \[project\.a\]/);
 		assert.throws(() => parseConfigFile('[project.a]\nlabel = "x"\n[project.a]\nlabel = "y"\n', "/x"), /appears twice/);
+		assert.throws(() => parseConfigFile('[project.a]\nlabel = ""\nlabel = "y"\n', "/x"), /"label" is set twice in \[project\.a\]/);
 	});
 
 	it("refuses a section header that is not [project.<name>]", () => {

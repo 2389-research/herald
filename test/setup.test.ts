@@ -240,20 +240,23 @@ describe("the setup verb, end to end", () => {
 	});
 });
 
-describe("projectNameFor: the config key a directory becomes", () => {
-	it("sanitizes characters the section header cannot carry", () => {
-		assert.equal(projectNameFor("/home/x/My Project"), "My-Project");
+describe("projectNameFor: the reversible config key a directory becomes", () => {
+	it("percent-encodes what a section header cannot carry, and keeps identity-legal characters", () => {
+		assert.equal(projectNameFor("/home/x/My Project"), "My%20Project");
+		assert.equal(projectNameFor("/work/c++"), "c%2B%2B", "c++ keeps its name: + is identity-legal");
+		assert.equal(projectNameFor("/work/c"), "c", "and c stays c — no collision with c++");
 		assert.equal(projectNameFor("/home/x/code/"), "code");
 		assert.equal(projectNameFor("/"), "herald");
-		assert.equal(projectNameFor("/home/x/!!!"), "herald", "nothing left after sanitizing falls back");
 	});
 
-	it("a sanitized project name round-trips through the config file", () => {
-		const name = projectNameFor("/home/x/My Project");
-		const text = serializeConfigFile({ label: "x", projects: { [name]: "y" } });
+	it("the encoded key round-trips through the config file and never collides", () => {
+		const a = projectNameFor("/work/c++");
+		const b = projectNameFor("/work/c");
+		assert.notEqual(a, b, "two directories, two sections");
+		const text = serializeConfigFile({ label: "x", projects: { [a]: "one", [b]: "two" } });
 		const parsed = parseConfigFile(text, "/x");
-		assert.equal(parsed.label, "x");
-		assert.equal(parsed.projects?.[name], "y");
+		assert.equal(parsed.projects?.[a], "one");
+		assert.equal(parsed.projects?.[b], "two");
 	});
 });
 
@@ -298,6 +301,8 @@ describe("label candidates survive odd projects", () => {
 		for (const candidate of candidates) assert.match(candidate, /^[a-z0-9][a-z0-9._-]{0,31}$/);
 		const long = labelCandidates({ project: "a-very-long-project-name-that-exceeds-labels", seed: "s" });
 		for (const candidate of long) assert.ok(candidate.length <= 32, `${candidate} is ${candidate.length} long`);
+		const percented = labelCandidates({ project: "My%20Project", seed: "s" });
+		for (const candidate of percented) assert.match(candidate, /^[a-z0-9][a-z0-9._-]{0,31}$/);
 	});
 
 	it("a project named like an Object property cannot poison the config", () => {

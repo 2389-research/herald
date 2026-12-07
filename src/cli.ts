@@ -11,7 +11,7 @@
  * and `hook` answer without a host, because they are what a user runs before one is set.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { ArtifactHost, ArtifactHostError, baseUrlProblem } from "./host.ts";
 import { identityWarnings, readConfig, type HeraldConfig } from "./config.ts";
@@ -20,7 +20,7 @@ import { sessionIdFromEnv } from "./ledger.ts";
 import { doctorLines } from "./doctor.ts";
 import { hookLines } from "./hooks.ts";
 import { initConfigFile } from "./init.ts";
-import { labelLayers, labelSet, labelShowLines, labelIdentityAfter } from "./label.ts";
+import { labelLayers, labelSet, labelShowLines } from "./label.ts";
 import { readConfigFile, writeConfigFile } from "./config-file.ts";
 import { runSetup, projectNameFor } from "./setup.ts";
 import { fileURLToPath } from "node:url";
@@ -253,6 +253,14 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 			const path = configPath(env);
 			const yes = args.flags["--yes"] === "";
 			const answers = ctx.answers ?? (process.stdin.isTTY ? interactiveAnswers() : undefined);
+			// The whoami lookup that names the login candidate needs a host client: build one for the
+			// resolved URL when the caller did not inject one. A failed lookup degrades inside
+			// runSetup (its whoami is caught), so setup never dies for want of a registry peek.
+			const setupHost =
+				ctx.host ??
+				(args.flags["--host"] || env.HERALD_HOST_URL || env.ARTIFACT_HOST_URL
+					? new ArtifactHost(args.flags["--host"] ?? env.HERALD_HOST_URL ?? env.ARTIFACT_HOST_URL!, undefined, { agentLabel: args.flags["--label"] })
+					: undefined);
 			try {
 				const outcome = await runSetup({
 					env,
@@ -266,7 +274,7 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 						yes,
 						force: args.force,
 					},
-					host: ctx.host,
+					host: setupHost,
 					file: readConfigFile(path),
 					answers,
 					cliPath: cliFileUrl(),
@@ -303,9 +311,12 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 			const machineWide = args.flags["--machine"] === "";
 			const { values, lines } = labelSet({ name: set, machineWide, project, file, path });
 			writeConfigFile(path, values);
-			const machine = values.machine ?? ctx.env?.HERALD_MACHINE ?? ctx.env?.PI_SESSION_MACHINE ?? "this-machine";
 			for (const line of lines) log(line);
-			log(`  writes will carry ${labelIdentityAfter(set, project, machine)}`);
+			// Resolve the identity the way any later command will: through the full precedence chain
+			// against the just-written file. An environment label still wins, and the receipt must
+			// say what a write would ACTUALLY carry, not the name just written.
+			const after = readConfig(env, { cwd, configFile: path, flags: {} });
+			log(`  writes will carry ${after.identity}${after.agentLabel !== set ? ` (not "${set}": an override wins — herald label shows the chain)` : ""}`);
 			return 0;
 		}
 		const config = readConfig(ctx.env, {
@@ -791,6 +802,13 @@ function interactiveAnswers(): (question: string, options: string[]) => Promise<
 	// raw stream on newlines is one rule with no editor behind it.
 	const queue: string[] = [];
 	let buffer = "";
+	let ended = false;
+	let waiter: (() => void) | undefined;
+	const wake = () => {
+		const pending = waiter;
+		waiter = undefined;
+		pending?.();
+	};
 	process.stdin.setEncoding("utf8");
 	process.stdin.on("data", (chunk: string) => {
 		if (envDebug()) console.error(`herald: [stdin] raw chunk: ${JSON.stringify(chunk)}`);
@@ -805,15 +823,30 @@ function interactiveAnswers(): (question: string, options: string[]) => Promise<
 			queue.push(line);
 			newlineAt = buffer.indexOf("\n");
 		}
+		wake();
+	});
+	process.stdin.on("end", () => {
+		ended = true;
+		if (buffer !== "") queue.push(buffer); // a last line without its newline still counts
+		buffer = "";
+		wake();
+	});
+	process.stdin.on("error", () => {
+		ended = true;
+		wake();
 	});
 	const nextLine = async (): Promise<string> => {
 		while (queue.length === 0) {
-			if (process.stdin.readableEnded || process.stdin.destroyed) {
+			if (ended) {
 				// The answer stream ended (a script that piped fewer lines than questions): take the
 				// question's default rather than dying mid-setup.
 				return "";
 			}
-			await new Promise((resolve) => setImmediate(resolve));
+			// Sleep on an event, not a spin: the data/end handlers resolve the pending waiter, so an
+			// idle prompt costs no CPU.
+			await new Promise<void>((resolve) => {
+				waiter = resolve;
+			});
 		}
 		return queue.shift()!;
 	};
@@ -834,11 +867,16 @@ interface AnswerWithClose {
 	close?: () => void;
 }
 
-/** The CLI file setup resolves its skill source from: this running file, when known. */
+/** The CLI file setup resolves its skill source from: this running file, symlinks resolved, so
+ * an npm bin link (a shim at /usr/local/bin/herald) finds the package's real dist/ and skills/. */
 function cliFileUrl(): string {
 	const entry = process.argv[1];
-	if (entry) return entry;
-	return fileURLToPath(new URL("./cli.js", import.meta.url));
+	const raw = entry ?? fileURLToPath(new URL("./cli.js", import.meta.url));
+	try {
+		return realpathSync(raw);
+	} catch {
+		return raw;
+	}
 }
 
 /** Debug logging for the interactive answerer's stdin events: set HERALD_DEBUG to see them. */
