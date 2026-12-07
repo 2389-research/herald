@@ -131,7 +131,10 @@ export function projectNameFor(cwdOrName: string): string {
 
 /** The directory's own name, unencoded: what an identity's project part carries. */
 export function rawProjectName(cwdOrName: string): string {
-	return cwdOrName.split("/").filter(Boolean).pop() || "herald";
+	// A platform-aware basename: Windows paths carry backslashes, and the identity charset
+	// accepts none of them, so both separators split the project part.
+	const parts = cwdOrName.split(/[\\/]/).filter(Boolean);
+	return parts[parts.length - 1] || "herald";
 }
 
 function percentEncodeProject(name: string): string {

@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, writeFileSync, existsSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { discoverHarnesses, labelCandidates, runSetup, skillCopyProblem, skillsSourceDir, SKILL_FOLDERS, loginPrefix, generatedLabelCandidates, projectNameFor } from "../src/setup.ts";
+import { discoverHarnesses, labelCandidates, runSetup, skillCopyProblem, skillsSourceDir, SKILL_FOLDERS, loginPrefix, generatedLabelCandidates, projectNameFor, rawProjectName } from "../src/setup.ts";
 import { readConfigFile, serializeConfigFile, parseConfigFile } from "../src/config-file.ts";
 import { configPath } from "../src/paths.ts";
 import { run } from "../src/cli.ts";
@@ -249,6 +249,11 @@ describe("projectNameFor: the reversible config key a directory becomes", () => 
 		assert.equal(projectNameFor("/"), "herald");
 	});
 
+	it("a Windows path with backslashes still yields its project name", () => {
+		assert.equal(rawProjectName("C:\\work\\repo"), "repo");
+		assert.equal(rawProjectName("/home/x/repo"), "repo");
+	});
+
 	it("the encoded key round-trips through the config file and never collides", () => {
 		const a = projectNameFor("/work/c++");
 		const b = projectNameFor("/work/c");
@@ -349,4 +354,10 @@ describe("the --yes terminal contract and the kept project label", () => {
 		assert.equal(outcome.config.host, "https://h.example");
 		assert.equal(outcome.config.label, "y-agent");
 	});
+});
+
+it("a Windows path with backslashes still yields its project name", () => {
+	assert.equal(rawProjectName("C:\\work\\repo"), "repo");
+	assert.equal(rawProjectName("C:\\work\\repo\\"), "repo");
+	assert.equal(rawProjectName("/home/x/repo"), "repo");
 });
