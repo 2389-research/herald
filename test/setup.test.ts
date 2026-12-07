@@ -361,3 +361,18 @@ it("a Windows path with backslashes still yields its project name", () => {
 	assert.equal(rawProjectName("C:\\work\\repo\\"), "repo");
 	assert.equal(rawProjectName("/home/x/repo"), "repo");
 });
+
+it("a blank host variable counts as unset, so the file's host survives --yes", async () => {
+	const source = fakeSkillsSource(mkdtempSync(join(tmpdir(), "herald-src11-")));
+	const root = mkdtempSync(join(tmpdir(), "herald-root7-"));
+	cpSync(source, join(root, "skills"), { recursive: true });
+	const outcome = await runSetup({
+		env: { HOME: tmpHome(), HERALD_HOST_URL: "  ", ARTIFACT_HOST_URL: "" },
+		cwd: "/x/p",
+		flags: { hostUrl: "https://flag.example", label: "a", boards: [], skills: "none", hook: false },
+		cliPath: join(root, "dist", "cli.js"),
+		file: { host: "https://file.example" },
+		yes: true,
+	});
+	assert.equal(outcome.config.host, "https://flag.example");
+});

@@ -12,7 +12,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:f
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ArtifactHost } from "./host.ts";
-import { agentLabelFromEnv, normalizeHostUrl } from "./config.ts";
+import { agentLabelFromEnv, hostUrlFromEnv, normalizeHostUrl } from "./config.ts";
 import { baseUrlProblem } from "./host.ts";
 import { labelProblem } from "./core.ts";
 import type { HeraldConfigFile } from "./config-file.ts";
@@ -249,7 +249,7 @@ export async function runSetup(options: {
 	// Step 1 — host. An explicit flag or a value the environment carries IS the answer: setup
 	// never re-asks what this invocation already named. Only a value found without being asked
 	// for (the config file) earns a keep question, and --yes answers it with keep.
-	const currentHost = flags.hostUrl ?? env.HERALD_HOST_URL ?? env.ARTIFACT_HOST_URL ?? config.host;
+	const currentHost = flags.hostUrl ?? hostUrlFromEnv(env) ?? config.host;
 	let hostUrl = currentHost;
 	if (hostUrl && !flags.hostUrl) {
 		const keep = yes ? "yes" : await question(`host: keep ${normalizeHostUrl(hostUrl)}?`, ["yes", "no"]);

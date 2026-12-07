@@ -14,7 +14,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { ArtifactHost, ArtifactHostError, baseUrlProblem } from "./host.ts";
-import { identityWarnings, readConfig, type HeraldConfig } from "./config.ts";
+import { hostUrlFromEnv, identityWarnings, readConfig, type HeraldConfig } from "./config.ts";
 import { check, checkPaths } from "./check.ts";
 import { sessionIdFromEnv } from "./ledger.ts";
 import { doctorLines } from "./doctor.ts";
@@ -256,11 +256,9 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 			// The whoami lookup that names the login candidate needs a host client: build one for the
 			// resolved URL when the caller did not inject one. A failed lookup degrades inside
 			// runSetup (its whoami is caught), so setup never dies for want of a registry peek.
-			const setupHost =
-				ctx.host ??
-				(args.flags["--host"] || env.HERALD_HOST_URL || env.ARTIFACT_HOST_URL
-					? new ArtifactHost(args.flags["--host"] ?? env.HERALD_HOST_URL ?? env.ARTIFACT_HOST_URL!, undefined, { agentLabel: args.flags["--label"] })
-					: undefined);
+			// hostUrlFromEnv skips blank values, the way every other command resolves the host.
+			const setupHostUrl = args.flags["--host"] ?? hostUrlFromEnv(env);
+			const setupHost = ctx.host ?? (setupHostUrl ? new ArtifactHost(setupHostUrl, undefined, { agentLabel: args.flags["--label"] }) : undefined);
 			try {
 				const outcome = await runSetup({
 					env,
