@@ -20,6 +20,10 @@ import { sessionIdFromEnv } from "./ledger.ts";
 import { doctorLines } from "./doctor.ts";
 import { hookLines } from "./hooks.ts";
 import { initConfigFile } from "./init.ts";
+import { labelLayers, labelSet, labelShowLines, labelIdentityAfter } from "./label.ts";
+import { readConfigFile, writeConfigFile } from "./config-file.ts";
+import { runSetup } from "./setup.ts";
+import { fileURLToPath } from "node:url";
 import { configPath } from "./paths.ts";
 import {
 	ACP_STATES,
@@ -76,6 +80,8 @@ const VERBS: Record<string, string> = {
 	inbox: "herald inbox        # read my inbox, and remember which rows it has seen",
 	send: "herald send <to> <body> [--topic <t>] [--re <anchor>] [--ttl <ttl>]",
 	init: "herald init [--force]   # write ~/.config/2389/herald/config.toml from this shell's environment",
+	setup: "herald setup [--host u] [--label l] [--skills all|none] [--hook|--no-hook] [--board b] [--yes] [--force]   # the interactive front door: host, label, skills, hook",
+	label: "herald label [<name>] [--machine]   # show how the label resolves, or set this project's (or the machine's)",
 	hook: "herald hook install|uninstall claude-code | herald hook list   # the Stop hook that runs herald check every turn",
 	help: "herald help [<verb>]   # the usage text, or one verb's line",
 };
@@ -113,10 +119,13 @@ const FLAGS = [
 	"--host",
 	"--label",
 	"--machine",
+	"--skills",
+	"--no-hook",
+	"--yes",
 ];
 
 /** Flags that carry no value: the flag's presence is the whole of what it says. */
-const BOOLEAN_FLAGS = new Set(["--all", "--force"]);
+const BOOLEAN_FLAGS = new Set(["--all", "--force", "--hook", "--no-hook", "--yes"]);
 
 /** A mistake in the arguments: the caller gets the message and the usage text, not a stack. */
 export class UsageError extends Error {
@@ -162,6 +171,9 @@ export function parseArgs(argv: string[], readFile: (path: string) => string = (
 		if (BOOLEAN_FLAGS.has(arg)) {
 			if (arg === "--all") all = true;
 			if (arg === "--force") force = true;
+			// --hook / --no-hook / --yes are setup's boolean flags: their presence is their value,
+			// stored as "" so the flags map answers the way a valued flag would.
+			if (arg === "--hook" || arg === "--no-hook" || arg === "--yes") flags[arg] = "";
 			continue;
 		}
 		if (!FLAGS.includes(arg)) throw new UsageError(`unknown flag "${arg}"`);
@@ -208,6 +220,8 @@ export interface CliContext {
 	log?: (line: string) => void;
 	/** A host to use instead of building one from the environment (tests inject a canned one). */
 	host?: ArtifactHost;
+	/** Answers to setup's questions, in order (tests inject a script; a TTY run prompts). */
+	answers?: (question: string, options: string[]) => string;
 }
 
 /** Run one command line. Answers the exit code; errors go to stderr (or to `log`, when a test captures them). */
@@ -232,6 +246,55 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 			const [action, harness] = args.positional;
 			const lines = hookLines(action, harness, { env: ctx.env, boards: args.boards });
 			for (const line of lines) log(line);
+			return 0;
+		}
+		if (args.command === "setup") {
+			const env = ctx.env ?? process.env;
+			const path = configPath(env);
+			const skillsFlag = args.flags["--skills"];
+			const outcome = await runSetup({
+				env,
+				cwd: ctx.cwd ?? process.cwd(),
+				flags: {
+					hostUrl: args.flags["--host"],
+					label: args.flags["--label"],
+					boards: args.boards,
+					skills: skillsFlag,
+					hook: args.flags["--hook"] === "" ? true : args.flags["--no-hook"] === "" ? false : undefined,
+					yes: args.flags["--yes"] === "",
+					force: args.force,
+				},
+				host: ctx.host,
+				file: readConfigFile(path),
+				answers: ctx.answers,
+				cliPath: cliFileUrl(),
+			});
+			writeConfigFile(path, outcome.config);
+			for (const line of outcome.lines) log(line);
+			log(`config: wrote ${path} (host ${outcome.config.host}, label ${outcome.config.label})`);
+			return 0;
+		}
+		if (args.command === "label") {
+			// Like init, label owns the config file: it reads and writes it before the normal config
+			// resolution, because its job is to show and change what that resolution will answer.
+			const env = ctx.env ?? process.env;
+			const path = configPath(env);
+			const file = readConfigFile(path);
+			const cwd = ctx.cwd ?? process.cwd();
+			const project = cwd.split("/").filter(Boolean).pop() || "herald";
+			const set = args.positional[0];
+			if (!set) {
+				const config = readConfig(env, { cwd, configFile: path, flags: {} });
+				const { layers, winner } = labelLayers({ cwd, flags: {}, env, file });
+				for (const line of labelShowLines({ identity: config.identity, project, machine: config.machine, layers, winner })) log(line);
+				return 0;
+			}
+			const machineWide = Boolean(args.flags["--machine"]);
+			const { values, lines } = labelSet({ name: set, machineWide, project, file, path });
+			writeConfigFile(path, values);
+			const machine = values.machine ?? ctx.env?.HERALD_MACHINE ?? ctx.env?.PI_SESSION_MACHINE ?? "this-machine";
+			for (const line of lines) log(line);
+			log(`  writes will carry ${labelIdentityAfter(set, project, machine)}`);
 			return 0;
 		}
 		const config = readConfig(ctx.env, {
@@ -704,4 +767,11 @@ async function dispatch(args: Args, io: BoardIo): Promise<void> {
 const invoked = process.argv[1];
 if (invoked && import.meta.url === pathToFileURL(invoked).href) {
 	process.exitCode = await run(process.argv.slice(2));
+}
+
+/** The CLI file setup resolves its skill source from: this running file, when known. */
+function cliFileUrl(): string {
+	const entry = process.argv[1];
+	if (entry) return entry;
+	return fileURLToPath(new URL("./cli.js", import.meta.url));
 }

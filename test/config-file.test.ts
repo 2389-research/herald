@@ -48,13 +48,13 @@ describe("the config file: three flat keys, hand-read", () => {
 
 	it("refuses an unknown key, naming the line", () => {
 		assert.throws(() => parseConfigFile('host = "https://h.example"\nboard = "acp-board"\n', "/x/config.toml"), (error: Error) => {
-			assert.match(error.message, /^\/x\/config\.toml:2: unknown key "board"; this file has host, label, machine$/);
+			assert.match(error.message, /^\/x\/config\.toml:2: unknown key "board"; this file has host, label, machine/);
 			return true;
 		});
 	});
 
 	it("refuses a section header, because this file has none", () => {
-		assert.throws(() => parseConfigFile('[identity]\nlabel = "x"\n', "/x/config.toml"), /:1: this file has no sections/);
+		assert.throws(() => parseConfigFile('[identity]\nlabel = "x"\n', "/x/config.toml"), /:1: the only sections are \[project\.<name>\]/);
 	});
 
 	it("refuses a line that is not key = \"value\", naming the line", () => {
@@ -219,5 +219,67 @@ describe("precedence: flag, then env, then file, then derived", () => {
 		const home = tmpHome();
 		const path = writeConfig(home, 'host = "https://h.example"\nnot a line\n');
 		assert.throws(() => readConfig({ XDG_CONFIG_HOME: home }, { cwd: CWD }), new RegExp(`${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:2:`));
+	});
+});
+
+describe("the config file: project label sections", () => {
+	it("parses a [project.<name>] section's label and round-trips it through the writer", () => {
+		const values = parseConfigFile('host = "https://h.example"\n[project.mediaserver]\nlabel = "clint-media"\n', "/x/config.toml");
+		assert.deepEqual(values, { host: "https://h.example", projects: { mediaserver: "clint-media" } });
+		assert.deepEqual(parseConfigFile(serializeConfigFile(values), "/x/config.toml"), values);
+	});
+
+	it("carries several project sections and preserves unknown keys on rewrite", () => {
+		const text = 'host = "https://h.example"\nlabel = "x"\n\n[project.a]\nlabel = "a-label"\n[project.b]\nlabel = "b-label"\n';
+		const out = serializeConfigFile(parseConfigFile(text, "/x/config.toml"));
+		assert.match(out, /\[project\.a\]\nlabel = "a-label"/);
+		assert.match(out, /\[project\.b\]\nlabel = "b-label"/);
+		assert.match(out, /^host = /m, "machine-wide keys come first");
+	});
+
+	it("drops a section header with no label line under it", () => {
+		const values = parseConfigFile('host = "https://h.example"\n[project.empty]\n', "/x/config.toml");
+		assert.deepEqual(values, { host: "https://h.example" });
+	});
+
+	it("refuses a key a project section does not carry, and a label set twice there", () => {
+		assert.throws(() => parseConfigFile('[project.a]\nhost = "https://h.example"\n', "/x"), /a \[project\.\*\] section carries only "label"/);
+		assert.throws(() => parseConfigFile('[project.a]\nlabel = "x"\nlabel = "y"\n', "/x"), /label" is set twice in \[project\.a\]/);
+		assert.throws(() => parseConfigFile('[project.a]\nlabel = "x"\n[project.a]\nlabel = "y"\n', "/x"), /appears twice/);
+	});
+
+	it("refuses a section header that is not [project.<name>]", () => {
+		assert.throws(() => parseConfigFile('[identity]\nlabel = "x"\n', "/x"), /:1: the only sections are \[project\.<name>\]/);
+		assert.throws(() => parseConfigFile('[project]\nlabel = "x"\n', "/x"), /the only sections are/);
+	});
+
+	it("this project's label beats the machine default, and another project's does not", () => {
+		const home = tmpHome();
+		writeConfig(
+			home,
+			serializeConfigFile({ host: "https://h.example", label: "machine-default", projects: { herald: "project-label", other: "elsewhere" } }),
+		);
+		const here = readConfig({ XDG_CONFIG_HOME: home }, { cwd: "/home/someone/code/herald" });
+		assert.equal(here.agentLabel, "project-label");
+		assert.equal(here.identity, "project-label@herald@" + hostname());
+		const there = readConfig({ XDG_CONFIG_HOME: home }, { cwd: "/home/someone/code/other-repo" });
+		assert.equal(there.agentLabel, "machine-default");
+	});
+
+	it("a flag and an environment variable still beat the project section", () => {
+		const home = tmpHome();
+		writeConfig(home, serializeConfigFile({ label: "machine-default", projects: { herald: "project-label" } }));
+		assert.equal(readConfig({ XDG_CONFIG_HOME: home, HERALD_AGENT_LABEL: "env-label" }, { cwd: CWD }).agentLabel, "env-label");
+		assert.equal(
+			readConfig({ XDG_CONFIG_HOME: home }, { cwd: CWD, flags: { agentLabel: "flag-label" } }).agentLabel,
+			"flag-label",
+		);
+	});
+
+	it("a project label joins the identity the same way any label does", () => {
+		const home = tmpHome();
+		writeConfig(home, serializeConfigFile({ host: "https://h.example", machine: "laptop", projects: { herald: "proj-x" } }));
+		const config = readConfig({ XDG_CONFIG_HOME: home }, { cwd: "/home/someone/code/herald" });
+		assert.equal(config.identity, "proj-x@herald@laptop");
 	});
 });

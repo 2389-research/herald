@@ -1,10 +1,11 @@
 /**
- * `~/.config/2389/herald/config.toml`: three flat keys, so a shell can stop exporting variables.
+ * `~/.config/2389/herald/config.toml`: three flat keys plus per-project label sections, so a shell
+ * can stop exporting variables.
  *
- * A hand-rolled reader and writer, because the file is three `key = "value"` lines and a TOML
- * dependency would own more code than the file does. Structured TOML arrives when a second
- * section ever becomes justified; until then a section header, an array, a number, a bare word
- * or a second setting of one key is refused with the line number that broke it — never guessed at.
+ * A hand-rolled reader and writer, because the file is three `key = "value"` lines, one optional
+ * `[project.<name>]` section per project, and a TOML dependency would own more code than the file
+ * does. Anything else — an array, a number, a bare word, a second setting of one key, an unknown
+ * key — is refused with the line number that broke it, never guessed at.
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -18,10 +19,15 @@ export interface HeraldConfigFile {
 	label?: string;
 	/** The machine name in the identity. Empty means "derive it from this host's name". */
 	machine?: string;
+	/** Per-project labels, keyed by directory name: `[project.<name>]` with a `label` key. */
+	projects?: Record<string, string>;
 }
 
 /** The keys the file may set, in the order the writer writes them. */
 const KEYS = ["host", "label", "machine"] as const;
+
+/** A section header: `[project.<name>]`, one project per section. */
+const PROJECT_LINE = /^\[project\.([A-Za-z0-9._-]+)\][ \t]*$/;
 
 /** A file Herald will not read or write, with the path (and line) the user has to fix. */
 export class ConfigFileError extends Error {
@@ -40,29 +46,65 @@ const VALUE_LINE = /^([a-z]+)[ \t]*=[ \t]*"([^"\\]*)"[ \t]*$/;
  */
 export function parseConfigFile(text: string, path: string): HeraldConfigFile {
 	const values: HeraldConfigFile = {};
+	let project: string | undefined;
 	const lines = text.split(/\r?\n/);
 	for (let index = 0; index < lines.length; index++) {
 		const line = lines[index]!.trim();
 		if (line === "" || line.startsWith("#")) continue;
 		const where = `${path}:${index + 1}`;
+		const projectHeader = PROJECT_LINE.exec(line);
+		if (projectHeader) {
+			project = projectHeader[1]!;
+			values.projects ??= {};
+			if (values.projects[project] !== undefined) {
+				throw new ConfigFileError(`${where}: "[project.${project}]" appears twice`);
+			}
+			values.projects[project] = ""; // reserved; filled by the section's label line
+			continue;
+		}
 		if (line.startsWith("[")) {
-			throw new ConfigFileError(`${where}: this file has no sections, only the keys ${KEYS.join(", ")} — remove "[${line.replace(/^\[+|\]+$/g, "")}]"`);
+			throw new ConfigFileError(
+				`${where}: the only sections are [project.<name>], carrying a "label" key — not "[${line.replace(/^\[+|\]+$/g, "")}]"`,
+			);
 		}
 		const match = VALUE_LINE.exec(line);
-		if (!match) throw new ConfigFileError(`${where}: "${line}" is not a key = "value" line (plain values only: no escapes, no arrays, no trailing words)`);
-		const key = match[1]!;
-		if (!(KEYS as readonly string[]).includes(key)) {
-			throw new ConfigFileError(`${where}: unknown key "${key}"; this file has ${KEYS.join(", ")}`);
+		if (!match) {
+			throw new ConfigFileError(
+				`${where}: "${line}" is not a key = "value" line (plain values only: no escapes, no arrays, no trailing words)`,
+			);
 		}
-		if (values[key as keyof HeraldConfigFile] !== undefined) throw new ConfigFileError(`${where}: "${key}" is set twice`);
-		values[key as keyof HeraldConfigFile] = match[2]!;
+		const key = match[1]!;
+		if (project !== undefined) {
+			if (key !== "label") throw new ConfigFileError(`${where}: a [project.*] section carries only "label"`);
+			const current = values.projects![project]!;
+			if (current) throw new ConfigFileError(`${where}: "label" is set twice in [project.${project}]`);
+			values.projects![project] = match[2]!;
+			continue;
+		}
+		if (!(KEYS as readonly string[]).includes(key)) {
+			throw new ConfigFileError(
+				`${where}: unknown key "${key}"; this file has ${KEYS.join(", ")} (and [project.<name>] sections)`,
+			);
+		}if (values[key as "host" | "label" | "machine"] !== undefined) {
+			throw new ConfigFileError(`${where}: "${key}" is set twice`);
+		}
+		(values as Record<string, unknown>)[key] = match[2]!;
+	}
+	// A section header with no label line under it is an empty project: drop it, so a reader cannot
+	// mistake it for a label of "".
+	if (values.projects) {
+		for (const [name, label] of Object.entries(values.projects)) {
+			if (label === "") delete values.projects[name];
+		}
+		if (Object.keys(values.projects).length === 0) delete values.projects;
 	}
 	return values;
 }
 
 /**
  * The file as text. A key with no value is left out rather than written empty, so a reader cannot
- * mistake an empty string for a setting.
+ * mistake an empty string for a setting. Project sections come last, one header each, so a human
+ * reads the machine-wide keys first.
  */
 export function serializeConfigFile(values: HeraldConfigFile): string {
 	const header = [
@@ -70,13 +112,21 @@ export function serializeConfigFile(values: HeraldConfigFile): string {
 		"#   --host / --label / --machine flags, then HERALD_* variables, then this file,",
 		"#   then what this machine derives by itself.",
 		"#",
-		"# Values are plain: no escapes, no sections. Edit by hand or re-run `herald init --force`.",
+		"# Values are plain: no escapes. Edit by hand or re-run `herald init --force`.",
 		"",
 	];
 	const body: string[] = [];
 	for (const key of KEYS) {
 		const value = values[key];
 		if (value !== undefined && value.trim() !== "") body.push(`${key} = "${value}"`);
+	}
+	const projects = Object.entries(values.projects ?? {});
+	if (projects.length > 0) {
+		body.push("");
+		for (const [name, label] of projects) {
+			body.push(`[project.${name}]`);
+			if (label !== "") body.push(`label = "${label}"`);
+		}
 	}
 	return `${header.join("\n")}${body.join("\n")}\n`;
 }

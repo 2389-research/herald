@@ -106,10 +106,11 @@ describe("herald doctor: the offline floor", () => {
 		const lines = await doctor({ ...env, XDG_CONFIG_HOME: env.PI_CODING_AGENT_DIR });
 		assert.equal(lines[0], "host: not set — export HERALD_HOST_URL (ARTIFACT_HOST_URL also works)");
 		assert.equal(lines[1], "identity: herald-test@herald@laptop   # the from string every write carries");
-		assert.match(lines[2]!, /^doorbell: no journal at .*artifacts-doorbell\/journal\.jsonl — no daemon runs here/);
-		assert.equal(lines[3], "boards: skipped — nothing to ask");
-		assert.equal(lines[4], "mirrors: skipped — nothing to ask (records vs mirror rows need the board)");
-		assert.equal(lines.length, 5);
+		assert.match(lines[2]!, /^label: herald-test — from HERALD_AGENT_LABEL/);
+		assert.match(lines[3]!, /^doorbell: no journal at .*artifacts-doorbell\/journal\.jsonl — no daemon runs here/);
+		assert.match(lines[4]!, /^harnesses: /);
+		assert.equal(lines[lines.length - 2], "boards: skipped — nothing to ask");
+		assert.equal(lines[lines.length - 1], "mirrors: skipped — nothing to ask (records vs mirror rows need the board)");
 	});
 
 	it("exits 0 from run() with no host — doctor is the command you run before setup", async () => {
@@ -139,10 +140,14 @@ describe("herald doctor: a host that answers", () => {
 			cannedHost({ ...WHOAMI, ...ARTIFACTS, ...BOARD_CONTENT, ...MIRROR_ROWS }),
 		);
 		assert.equal(lines[0], "host: https://host.example — reachable, you are clintecker@github");
-		assert.match(lines[2]!, /^doorbell: running — its journal was written just now \(.*artifacts-doorbell\/journal.jsonl\)$/);
-		assert.equal(lines[3], "boards: 3 visible, including acp-board");
-		assert.equal(lines[4], "mirrors: clean — 1 records, 1 mirror rows, all attributed and in step");
-		assert.equal(lines.length, 5, "no warning lines when both parts of the identity are set");
+		assert.match(lines[2]!, /^label: herald-test — from HERALD_AGENT_LABEL/);
+		assert.match(lines[3]!, /^doorbell: running — its journal was written just now \(.*artifacts-doorbell\/journal.jsonl\)$/);
+		const harnessCount = lines.filter((line) => line.startsWith("harnesses:")).length;
+		assert.ok(harnessCount >= 1, "doctor names the harnesses it finds");
+		const afterHarness = 4 + harnessCount;
+		assert.equal(lines[afterHarness], "boards: 3 visible, including acp-board");
+		assert.equal(lines[afterHarness + 1], "mirrors: clean — 1 records, 1 mirror rows, all attributed and in step");
+		assert.equal(lines.length, afterHarness + 2, "no warning lines when both parts of the identity are set");
 	});
 
 	it("names the board when this login cannot see it", async () => {
@@ -153,9 +158,10 @@ describe("herald doctor: a host that answers", () => {
 				"GET /api/v1/artifacts": { status: 200, text: JSON.stringify({ artifacts: [{ slug: "some-doc" }] }) },
 			}),
 		);
-		assert.equal(hidden[3], "boards: 1 visible");
-		assert.match(hidden[4]!, /^ {8}acp-board is NOT visible — a write there fails/);
-		assert.equal(hidden[5], "        first slugs: some-doc");
+		const hiddenHarness = hidden.filter((line) => line.startsWith("harnesses:")).length;
+		assert.equal(hidden[4 + hiddenHarness], "boards: 1 visible");
+		assert.match(hidden[5 + hiddenHarness]!, /^ {8}acp-board is NOT visible — a write there fails/);
+		assert.equal(hidden[6 + hiddenHarness], "        first slugs: some-doc");
 	});
 
 	it("reports an unreachable host as one line, and skips what needs it", async () => {
@@ -164,8 +170,8 @@ describe("herald doctor: a host that answers", () => {
 			cannedHost({ "GET /api/v1/whoami": { status: 503, text: JSON.stringify({ error: "upstream down" }) } }),
 		);
 		assert.match(lines[0]!, /^host: https:\/\/host\.example — UNREACHABLE: artifact host answered 503: upstream down$/);
-		assert.equal(lines[3], "boards: skipped — nothing to ask");
-		assert.equal(lines[4], "mirrors: skipped — nothing to ask (records vs mirror rows need the board)");
+		assert.equal(lines[lines.length - 2], "boards: skipped — nothing to ask");
+		assert.equal(lines[lines.length - 1], "mirrors: skipped — nothing to ask (records vs mirror rows need the board)");
 	});
 
 	it("still reports board drift, the way doctor always has", async () => {
@@ -178,7 +184,7 @@ describe("herald doctor: a host that answers", () => {
 				"GET /api/v1/artifacts/acp-board/data/envelopes": { status: 200, text: JSON.stringify({ items: [] }) },
 			}),
 		);
-		assert.equal(lines[4], "missing mirror: open.acp1k9x (database row exists, mirror does not)");
+		assert.ok(lines.some((line) => line.includes("missing mirror: open.acp1k9x (database row exists, mirror does not)")), lines.join("\n"));
 	});
 });
 
@@ -205,12 +211,12 @@ describe("herald doctor: identity", () => {
 describe("herald doctor: the doorbell's log", () => {
 	it("says how long ago the daemon wrote it", async () => {
 		const lines = await doctor({ ...LABELLED, PI_CODING_AGENT_DIR: agentDir({ logWrittenAt: new Date(NOW.getTime() - 5 * 60_000) }) });
-		assert.match(lines[2]!, /^doorbell: running — its journal was written 5 min ago \(/);
+		assert.match(lines[3]!, /^doorbell: running — its journal was written 5 min ago \(/);
 	});
 
 	it("calls a log it has not seen written in hours stale", async () => {
 		const lines = await doctor({ ...LABELLED, PI_CODING_AGENT_DIR: agentDir({ logWrittenAt: new Date(NOW.getTime() - 3 * 3_600_000) }) });
-		assert.match(lines[2]!, /^doorbell: stale — its journal was last written 3 h ago/);
+		assert.match(lines[3]!, /^doorbell: stale — its journal was last written 3 h ago/);
 	});
 
 	it("reads the log under PI_CODING_AGENT_DIR when that is set", () => {

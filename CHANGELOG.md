@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased (v0.3.0)
+
+### Added
+
+- **`herald setup`**: the interactive front door. Four steps — host, label, harness discovery,
+  hook offer — each skippable, every prompt answerable by a flag. It discovers the agent
+  harnesses installed on this machine (Claude Code, Codex, pi, Cursor), copies the three skill
+  folders into each one's discovery path (pi skipped: pi-pack ships the same skills and keeps
+  them current), and offers the Claude Code Stop hook with `acp-board` as the default board.
+  `--yes` answers every question with its default; a missing flag with no human to answer is a
+  clean error that names the flag, never a hang.
+- **`herald label`**: shows how the label in this directory resolves (flag, env, this
+  project's config section, the machine default — each layer named) and sets either layer.
+  `herald label <name>` writes `[project.<dir>]`; `--machine` writes the machine default.
+- **Per-project labels**: the config file gains `[project.<name>]` sections carrying one
+  `label` key each, between the environment and the machine default in precedence. `herald
+  doctor`'s identity section now names where the label came from.
+- `herald doctor` names the harnesses it finds and whether herald's skills landed in them.
+
+### Changed
+
+- The config file's parser and writer carry the project sections; unknown keys are still
+  refused with a line number, and a section header with no label under it is dropped rather
+  than read as an empty label.
+
 ## v0.2.0 (2026-12-04)
 
 ### Added
