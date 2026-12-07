@@ -107,11 +107,11 @@ export function readConfig(
 		if (agentLabel) labelSource = "env";
 	}
 	if (!agentLabel && nonEmpty(projectLabel)) {
-		agentLabel = projectLabel;
+		agentLabel = nonEmpty(projectLabel);
 		labelSource = "file";
 	}
 	if (!agentLabel && nonEmpty(file.label)) {
-		agentLabel = file.label;
+		agentLabel = nonEmpty(file.label);
 		labelSource = "file";
 	}
 

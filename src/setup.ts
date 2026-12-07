@@ -251,7 +251,9 @@ export async function runSetup(options: {
 	// for (the config file) earns a keep question, and --yes answers it with keep.
 	const currentHost = flags.hostUrl ?? hostUrlFromEnv(env) ?? config.host;
 	let hostUrl = currentHost;
-	if (hostUrl && !flags.hostUrl) {
+	// An environment-provided host is as much an answer as a flag: only a value discovered in
+	// the existing config earns a keep question.
+	if (hostUrl && !flags.hostUrl && !hostUrlFromEnv(env)) {
 		const keep = yes ? "yes" : await question(`host: keep ${normalizeHostUrl(hostUrl)}?`, ["yes", "no"]);
 		if (keep === "no") hostUrl = undefined;
 	}

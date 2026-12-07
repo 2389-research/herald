@@ -376,3 +376,17 @@ it("a blank host variable counts as unset, so the file's host survives --yes", a
 	});
 	assert.equal(outcome.config.host, "https://flag.example");
 });
+
+it("an environment-provided host satisfies setup headless with no --yes", async () => {
+	const source = fakeSkillsSource(mkdtempSync(join(tmpdir(), "herald-src12-")));
+	const root = mkdtempSync(join(tmpdir(), "herald-root8-"));
+	cpSync(source, join(root, "skills"), { recursive: true });
+	const outcome = await runSetup({
+		env: { HOME: tmpHome(), HERALD_HOST_URL: "https://env.example" },
+		cwd: "/x/p",
+		flags: { label: "a", boards: [], skills: "none", hook: false },
+		cliPath: join(root, "dist", "cli.js"),
+		file: {},
+	});
+	assert.equal(outcome.config.host, "https://env.example");
+});
