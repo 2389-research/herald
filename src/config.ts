@@ -13,10 +13,10 @@
  */
 
 import { hostname } from "node:os";
-import { basename } from "node:path";
 import { fromIdentity } from "./core.ts";
 import { readConfigFile } from "./config-file.ts";
 import { configPath } from "./paths.ts";
+import { projectNameFor, rawProjectName } from "./setup.ts";
 
 /** Where one value came from, strongest first. */
 export type ConfigSource = "flag" | "env" | "file" | "hostname";
@@ -26,6 +26,8 @@ export interface HeraldConfig {
 	hostUrl: string;
 	/** The label this session writes under. Absent means "write as the login". */
 	agentLabel?: string;
+	/** Where the label came from, when one is set: flag, env, or the config file. */
+	labelSource?: ConfigSource;
 	/** The working repo, from the current directory's name. */
 	project: string;
 	machine: string;
@@ -91,8 +93,27 @@ export function readConfig(
 	const file = readConfigFile(options.configFile ?? configPath(env));
 
 	const hostUrl = normalizeHostUrl(nonEmpty(flags.hostUrl) ?? hostUrlFromEnv(env) ?? nonEmpty(file.host) ?? "");
-	const agentLabel = nonEmpty(flags.agentLabel) ?? agentLabelFromEnv(env) ?? nonEmpty(file.label);
-	const project = basename(cwd) || "herald";
+	// The identity's project part is the directory's own name — the identity charset is what
+	// identityProblem accepts (it includes + and :), never the section key's encoding. The
+	// encoded key is only for reading and writing [project.<key>] sections.
+	const project = rawProjectName(cwd);
+	// Label precedence: flag, env, this project's [project.<dir>] label, the machine default.
+	const projectKey = projectNameFor(cwd);
+	const projectLabel = file.projects?.[projectKey];
+	let agentLabel = nonEmpty(flags.agentLabel);
+	let labelSource: ConfigSource | undefined = agentLabel ? "flag" : undefined;
+	if (!agentLabel) {
+		agentLabel = agentLabelFromEnv(env);
+		if (agentLabel) labelSource = "env";
+	}
+	if (!agentLabel && nonEmpty(projectLabel)) {
+		agentLabel = nonEmpty(projectLabel);
+		labelSource = "file";
+	}
+	if (!agentLabel && nonEmpty(file.label)) {
+		agentLabel = nonEmpty(file.label);
+		labelSource = "file";
+	}
 
 	let machine = hostname();
 	let machineSource: ConfigSource = "hostname";
@@ -115,6 +136,7 @@ export function readConfig(
 	return {
 		hostUrl,
 		agentLabel,
+		labelSource,
 		project,
 		machine,
 		machineSource,
