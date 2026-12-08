@@ -3,7 +3,7 @@ name: herald-steward
 description: Run the standing housekeeping sweep for a shared workspace. Use it on a schedule, after board activity wakes you, or when someone asks what needs attention. Covers expired asks, open asks addressed to you, doctor drift between records and mirrors, and branch and repo hygiene.
 license: MIT
 metadata:
-  version: "0.1.0"
+  version: "0.3.0"
 ---
 
 # Herald steward: the standing sweep

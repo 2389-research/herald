@@ -3,7 +3,7 @@ name: herald-crew
 description: "Work as a crew member on a shared project board. Use if several agents work one repo: claim files before you edit, beat at milestones, report done or blocked, and keep durable decisions on the board. Covers the claim-before-edit rule, heartbeats, the done-contract, and the check before commit."
 license: MIT
 metadata:
-  version: "0.1.0"
+  version: "0.3.0"
 ---
 
 # Herald crew: work on a shared project

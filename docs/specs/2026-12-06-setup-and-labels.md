@@ -85,7 +85,7 @@ Discover what is actually installed, not what the README lists:
 | Signal | Harness | Skill destination |
 |---|---|---|
 | `~/.claude` exists (or `$CLAUDE_CONFIG_DIR`) | Claude Code | `~/.claude/skills/herald{,-crew,-steward}` |
-| `~/.codex/config.toml` exists | Codex | `~/.codex/skills/herald{,-crew,-steward}` (Codex reads skills registered in config.toml — setup appends the `[[skills.config]]` entries) |
+| `~/.codex/config.toml` exists | Codex | `~/.codex/skills/herald{,-crew,-steward}` (folder copy only; Codex registration is **not** performed — verify the skills appear in Codex's own skill list) |
 | `~/.pi/agent` exists (or `$PI_CODING_AGENT_DIR`) | pi | none needed — pi-pack ships the same skills already; setup says so and skips |
 | `~/.cursor` exists | Cursor | `~/.cursor/skills/herald{,-crew,-steward}` (best-effort; cursor's skill surface is the least documented of the four) |
 

@@ -8,7 +8,11 @@
   hook offer — each skippable, every prompt answerable by a flag. It discovers the agent
   harnesses installed on this machine (Claude Code, Codex, pi, Cursor), copies the three skill
   folders into each one's discovery path (pi skipped: pi-pack ships the same skills and keeps
-  them current), and offers the Claude Code Stop hook with `acp-board` as the default board.
+  them current; Codex gets folder copies only — registration in its config.toml is not
+  performed, so verify the skills appear in Codex's own skill list), and offers the Claude
+  Code Stop hook with `acp-board` as the default board. The hook question defaults to "no" —
+  `~/.claude/settings.json` is another tool's shared state, so only an explicit `--hook`
+  installs it; on a machine with no Claude Code the offer is skipped with a printed reason.
   `--yes` answers every question with its default; a missing flag with no human to answer is a
   clean error that names the flag, never a hang.
 - **`herald label`**: shows how the label in this directory resolves (flag, env, this
@@ -23,7 +27,29 @@
 
 - The config file's parser and writer carry the project sections; unknown keys are still
   refused with a line number, and a section header with no label under it is dropped rather
-  than read as an empty label.
+  than read as an empty label. A project key outside the encoder's image (`[project.my repo]`)
+  is refused with the fix named, not stored as a section that matches no directory.
+
+### Fixed
+
+Found by the five-seat v0.3 council review; every claim passed cross-exam unanimously.
+
+- `herald label --machine <name>` — the README's documented form — wrote nothing and exited 0.
+  The valued flag now sets the machine default; a positional name alongside it is refused.
+- Bare `--yes` installed the claude-code Stop hook with no explicit `--hook`. The hook
+  question's default is now "no" for everyone (interactive bare-Enter included); only an
+  explicit `--hook` edits `~/.claude/settings.json`.
+- The hook offer fired on machines with no Claude Code and created `~/.claude` from nothing.
+  It is now skipped with a printed reason; an explicit `--hook` stays authoritative.
+- Setup never wrote `machine`, so fresh users saw `machine unset` on every write. Setup now
+  writes it the way `init` does (env, file, hostname).
+- A project-derived label could be stamped onto the machine default, leaking a repo's name
+  into every other directory's identity. Scope now follows the candidate's provenance, the
+  receipt names the layer it wrote, and the receipt prints the resolved identity instead of
+  the word "undefined".
+- Setup prompts printed twice in a real terminal.
+- Setup checks the registry for a label collision and warns (never refuses); the check the
+  docs promised now exists, in setup only — `herald label` stays offline.
 
 ## v0.2.0 (2026-12-04)
 
@@ -43,9 +69,6 @@
   quiet. Requires at least one `--board`. `hook uninstall` and `hook list` included.
 - `herald doctor` reads the doorbell journal's tail for liveness, not the log mtime (a healthy
   quiet daemon looked stale for 25 hours — the log only gains lines on reconnects).
-
-### Added
-
 - `herald init`: writes `~/.config/2389/herald/config.toml` from the environment, so a shell can stop
   exporting variables. It asks no questions (headless-safe), derives `machine` from this host's name
   when nothing names one, and refuses to overwrite an existing file without `--force`. A flag wins
