@@ -15,7 +15,7 @@ import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { agentLabelFromEnv, hostUrlFromEnv, machineFromEnv, nonEmpty, normalizeHostUrl } from "./config.ts";
 import { readConfigFile, writeConfigFile, type HeraldConfigFile } from "./config-file.ts";
-import { labelProblem } from "./core.ts";
+import { labelProblem, MACHINE_PART } from "./core.ts";
 import { baseUrlProblem } from "./host.ts";
 import { configPath } from "./paths.ts";
 
@@ -26,9 +26,6 @@ export interface InitOptions {
 	/** Overwrite a file that is already there. */
 	force?: boolean;
 }
-
-/** The characters a machine part may carry, so the identity it joins stays a key the host mints. */
-const MACHINE_PART = /^[A-Za-z0-9._:-]+$/;
 
 /**
  * Write the config file and answer the lines to print: what was written, where it came from, and

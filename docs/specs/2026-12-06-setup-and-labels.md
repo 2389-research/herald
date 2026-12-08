@@ -58,10 +58,11 @@ The model chosen: **per-project persistent, selected once, stored in the config 
 - The proposal is accepted with Enter, typed over, or the agent can pass
   `--label <name>` to skip the question (which is also the headless path: `herald setup
   --label x --host y --yes` runs the whole thing without a single prompt).
-- **Uniqueness:** when the host is reachable, setup checks the registry (`herald who`) for
-  the chosen label and warns on a collision — two writers with one label are
+- **Uniqueness:** when the host is reachable, setup checks the registry for the chosen
+  label and warns on a collision — two writers with one label are
   indistinguishable on the board. The check is a warning, not a block: the registry is
-  best-effort and a label someone registered-and-retired may still be fine.
+  best-effort and a label someone registered-and-retired may still be fine. The check lives
+  in `herald setup` (the only path that holds a host client); `herald label` stays offline.
 - **Storage:** the config file gains a fourth key, per-project. The file stays flat:
 
   ```toml
@@ -84,7 +85,7 @@ Discover what is actually installed, not what the README lists:
 | Signal | Harness | Skill destination |
 |---|---|---|
 | `~/.claude` exists (or `$CLAUDE_CONFIG_DIR`) | Claude Code | `~/.claude/skills/herald{,-crew,-steward}` |
-| `~/.codex/config.toml` exists | Codex | `~/.codex/skills/herald{,-crew,-steward}` (Codex reads skills registered in config.toml — setup appends the `[[skills.config]]` entries) |
+| `~/.codex/config.toml` exists | Codex | `~/.codex/skills/herald{,-crew,-steward}` (folder copy only; Codex registration is **not** performed — verify the skills appear in Codex's own skill list) |
 | `~/.pi/agent` exists (or `$PI_CODING_AGENT_DIR`) | pi | none needed — pi-pack ships the same skills already; setup says so and skips |
 | `~/.cursor` exists | Cursor | `~/.cursor/skills/herald{,-crew,-steward}` (best-effort; cursor's skill surface is the least documented of the four) |
 
@@ -125,7 +126,7 @@ For the "every session/agent will be different" case without rerunning setup:
 
 ```
 herald label                # show the label this directory resolves to, and where it came from
-herald label <name>         # set this project's label in the config file (validates, warns on registry collision)
+herald label <name>         # set this project's label in the config file (validates; `herald setup` warns on registry collisions)
 herald label --machine <name>  # set the machine default instead
 ```
 

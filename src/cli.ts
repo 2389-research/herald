@@ -11,15 +11,19 @@
  * and `hook` answer without a host, because they are what a user runs before one is set.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { ArtifactHost, ArtifactHostError, baseUrlProblem } from "./host.ts";
-import { identityWarnings, readConfig, type HeraldConfig } from "./config.ts";
+import { hostUrlFromEnv, identityWarnings, readConfig, type HeraldConfig } from "./config.ts";
 import { check, checkPaths } from "./check.ts";
 import { sessionIdFromEnv } from "./ledger.ts";
 import { doctorLines } from "./doctor.ts";
 import { hookLines } from "./hooks.ts";
 import { initConfigFile } from "./init.ts";
+import { labelLayers, labelSet, labelShowLines } from "./label.ts";
+import { readConfigFile, writeConfigFile } from "./config-file.ts";
+import { runSetup, projectNameFor, rawProjectName } from "./setup.ts";
+import { fileURLToPath } from "node:url";
 import { configPath } from "./paths.ts";
 import {
 	ACP_STATES,
@@ -76,6 +80,8 @@ const VERBS: Record<string, string> = {
 	inbox: "herald inbox        # read my inbox, and remember which rows it has seen",
 	send: "herald send <to> <body> [--topic <t>] [--re <anchor>] [--ttl <ttl>]",
 	init: "herald init [--force]   # write ~/.config/2389/herald/config.toml from this shell's environment",
+	setup: "herald setup [--host u] [--label l] [--skills all|none] [--hook|--no-hook] [--board b] [--yes] [--force]   # the interactive front door: host, label, skills, hook",
+	label: "herald label [<name>] [--machine <name>]   # show how the label resolves, or set this project's (or the machine's)",
 	hook: "herald hook install|uninstall claude-code | herald hook list   # the Stop hook that runs herald check every turn",
 	help: "herald help [<verb>]   # the usage text, or one verb's line",
 };
@@ -113,10 +119,13 @@ const FLAGS = [
 	"--host",
 	"--label",
 	"--machine",
+	"--skills",
+	"--no-hook",
+	"--yes",
 ];
 
 /** Flags that carry no value: the flag's presence is the whole of what it says. */
-const BOOLEAN_FLAGS = new Set(["--all", "--force"]);
+const BOOLEAN_FLAGS = new Set(["--all", "--force", "--hook", "--no-hook", "--yes"]);
 
 /** A mistake in the arguments: the caller gets the message and the usage text, not a stack. */
 export class UsageError extends Error {
@@ -162,6 +171,9 @@ export function parseArgs(argv: string[], readFile: (path: string) => string = (
 		if (BOOLEAN_FLAGS.has(arg)) {
 			if (arg === "--all") all = true;
 			if (arg === "--force") force = true;
+			// --hook / --no-hook / --yes are setup's boolean flags: their presence is their value,
+			// stored as "" so the flags map answers the way a valued flag would.
+			if (arg === "--hook" || arg === "--no-hook" || arg === "--yes") flags[arg] = "";
 			continue;
 		}
 		if (!FLAGS.includes(arg)) throw new UsageError(`unknown flag "${arg}"`);
@@ -208,6 +220,8 @@ export interface CliContext {
 	log?: (line: string) => void;
 	/** A host to use instead of building one from the environment (tests inject a canned one). */
 	host?: ArtifactHost;
+	/** Answers to setup's questions, in order (tests inject a script; a TTY run prompts). */
+	answers?: (question: string, options: string[]) => string;
 }
 
 /** Run one command line. Answers the exit code; errors go to stderr (or to `log`, when a test captures them). */
@@ -232,6 +246,102 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 			const [action, harness] = args.positional;
 			const lines = hookLines(action, harness, { env: ctx.env, boards: args.boards });
 			for (const line of lines) log(line);
+			return 0;
+		}
+		if (args.command === "setup") {
+			const env = ctx.env ?? process.env;
+			const path = configPath(env);
+			const yes = args.flags["--yes"] === "";
+			const answers = ctx.answers ?? (process.stdin.isTTY ? interactiveAnswers() : undefined);
+			// The whoami lookup that names the login candidate needs a host client: build one for the
+			// resolved URL when the caller did not inject one. A failed lookup degrades inside
+			// runSetup (its whoami is caught), so setup never dies for want of a registry peek.
+			// hostUrlFromEnv skips blank values, the way every other command resolves the host.
+			const setupHostUrl = args.flags["--host"] ?? hostUrlFromEnv(env);
+			const setupHost = ctx.host ?? (setupHostUrl ? new ArtifactHost(setupHostUrl, undefined, { agentLabel: args.flags["--label"] }) : undefined);
+			try {
+				const outcome = await runSetup({
+					env,
+					cwd: ctx.cwd ?? process.cwd(),
+					flags: {
+						hostUrl: args.flags["--host"],
+						label: args.flags["--label"],
+						boards: args.boards,
+						skills: args.flags["--skills"],
+						hook: args.flags["--hook"] === "" ? true : args.flags["--no-hook"] === "" ? false : undefined,
+						yes,
+						force: args.force,
+					},
+					host: setupHost,
+					file: readConfigFile(path),
+					answers,
+					cliPath: cliFileUrl(),
+				});
+				writeConfigFile(path, outcome.config);
+				for (const line of outcome.lines) log(line);
+				// An accepted hook offer installs right here: setup is the whole path, not a hint sheet.
+				if (outcome.installHook) {
+					for (const line of hookLines("install", "claude-code", { env, boards: outcome.hookBoards })) log(line);
+				}
+				// Name the layer the label landed in — the receipt is the one place a reader learns
+				// the write's scope, and "label undefined" is a bug report waiting for its reader.
+				const labelClause =
+					outcome.labelLayer === "project"
+						? `label ${outcome.config.projects?.[outcome.labelProjectKey ?? ""] ?? ""} in [project.${outcome.labelProjectKey}]`
+						: outcome.config.label !== undefined
+							? `label ${outcome.config.label} as the machine default`
+							: undefined;
+				log(`config: wrote ${path} (host ${outcome.config.host}${labelClause ? `, ${labelClause}` : ""})`);
+				const identity = readConfig(env, { cwd: ctx.cwd ?? process.cwd(), configFile: path, flags: {} }).identity;
+				log(`  writes carry ${identity}`);
+				return 0;
+			} finally {
+				// Setup's questions are over, failed or not: end stdin's only active handle so the
+				// process can exit instead of waiting on an interface nobody reads again.
+				(answers as AnswerWithClose | undefined)?.close?.();
+			}
+		}
+		if (args.command === "label") {
+			// Like init, label owns the config file: it reads and writes it before the normal config
+			// resolution, because its job is to show and change what that resolution will answer.
+			const env = ctx.env ?? process.env;
+			const path = configPath(env);
+			const file = readConfigFile(path);
+			const cwd = ctx.cwd ?? process.cwd();
+			const project = rawProjectName(cwd);
+			const projectKey = projectNameFor(cwd);
+			const set = args.positional[0];
+			// --machine <name> is the machine-wide set form: a valued flag that implies set, since
+			// --machine is already a valued global override flag in the shared grammar. A positional
+			// name alongside it is ambiguous — refuse instead of silently preferring one layer.
+			const machineWide = args.flags["--machine"] !== undefined;
+			if (machineWide && set) {
+				throw new UsageError("pass either herald label <name> (this project) or herald label --machine <name> (machine default), not both");
+			}
+			if (!set && !machineWide) {
+				// This invocation's own --label participates, exactly as it would in a write.
+				const flags = { agentLabel: args.flags["--label"] };
+				const config = readConfig(env, { cwd, configFile: path, flags });
+				const { layers, winner } = labelLayers({ cwd, flags, env, file });
+				for (const line of labelShowLines({ identity: config.identity, project, machine: config.machine, layers, winner })) log(line);
+				return 0;
+			}
+			if (machineWide) {
+				const { values, lines } = labelSet({ name: args.flags["--machine"]!, machineWide: true, project, projectKey, file, path });
+				writeConfigFile(path, values);
+				for (const line of lines) log(line);
+				const after = readConfig(env, { cwd, configFile: path, flags: {} });
+				log(`  writes will carry ${after.identity}${after.agentLabel !== args.flags["--machine"]! ? ` (not "${args.flags["--machine"]!}": an override wins — herald label shows the chain)` : ""}`);
+				return 0;
+			}
+			const { values, lines } = labelSet({ name: set, machineWide: false, project, projectKey, file, path });
+			writeConfigFile(path, values);
+			for (const line of lines) log(line);
+			// Resolve the identity the way any later command will: through the full precedence chain
+			// against the just-written file. An environment label still wins, and the receipt must
+			// say what a write would ACTUALLY carry, not the name just written.
+			const after = readConfig(env, { cwd, configFile: path, flags: {} });
+			log(`  writes will carry ${after.identity}${after.agentLabel !== set ? ` (not "${set}": an override wins — herald label shows the chain)` : ""}`);
 			return 0;
 		}
 		const config = readConfig(ctx.env, {
@@ -704,4 +814,97 @@ async function dispatch(args: Args, io: BoardIo): Promise<void> {
 const invoked = process.argv[1];
 if (invoked && import.meta.url === pathToFileURL(invoked).href) {
 	process.exitCode = await run(process.argv.slice(2));
+}
+
+/**
+ * The interactive answerer: one question at a time, from stdin, asynchronously — a blocking wait
+ * would stop the stdin events that carry the answer from ever being processed. Blank takes the
+ * first option (the default). A test injects `answers` instead of ever reaching this.
+ */
+function interactiveAnswers(): (question: string, options: string[]) => Promise<string> {
+	// Raw stdin, no readline: readline's line editor re-delivers buffered lines when a prompt is
+	// written outside it, which made answers lag one question behind in a real pty. Splitting the
+	// raw stream on newlines is one rule with no editor behind it.
+	const queue: string[] = [];
+	let buffer = "";
+	let ended = false;
+	let waiter: (() => void) | undefined;
+	const wake = () => {
+		const pending = waiter;
+		waiter = undefined;
+		pending?.();
+	};
+	process.stdin.setEncoding("utf8");
+	process.stdin.on("data", (chunk: string) => {
+		if (envDebug()) console.error(`herald: [stdin] raw chunk: ${JSON.stringify(chunk)}`);
+		buffer += chunk;
+		let newlineAt = buffer.indexOf("\n");
+		while (newlineAt !== -1) {
+			// A pty delivers \n for Enter (the \r is the return key's carriage half); strip it.
+			let line = buffer.slice(0, newlineAt);
+			if (line.endsWith("\r")) line = line.slice(0, -1);
+			buffer = buffer.slice(newlineAt + 1);
+			if (envDebug()) console.error(`herald: [stdin] line event: ${JSON.stringify(line)}`);
+			queue.push(line);
+			newlineAt = buffer.indexOf("\n");
+		}
+		wake();
+	});
+	process.stdin.on("end", () => {
+		ended = true;
+		if (buffer !== "") queue.push(buffer); // a last line without its newline still counts
+		buffer = "";
+		wake();
+	});
+	process.stdin.on("error", () => {
+		ended = true;
+		wake();
+	});
+	const nextLine = async (): Promise<string> => {
+		while (queue.length === 0) {
+			if (ended) {
+				// The answer stream ended (a script that piped fewer lines than questions): take the
+				// question's default rather than dying mid-setup.
+				return "";
+			}
+			// Sleep on an event, not a spin: the data/end handlers resolve the pending waiter, so an
+			// idle prompt costs no CPU.
+			await new Promise<void>((resolve) => {
+				waiter = resolve;
+			});
+		}
+		return queue.shift()!;
+	};
+	const answer = async (question: string, options: string[]) => {
+		process.stdout.write(`${question}${options.length > 0 ? ` [${options[0]}]` : ""} `);
+		const line = (await nextLine()).trim();
+		return line || options[0]!;
+	};
+	// Expose the closer so the CLI can end stdin's only active handle when setup is done —
+	// otherwise the process hangs after its receipt, waiting on an interface nobody reads.
+	(answer as AnswerWithClose).close = () => process.stdin.pause();
+	return answer;
+}
+
+/** An interactive answerer that can be closed when the run that opened it is over. */
+interface AnswerWithClose {
+	(question: string, options: string[]): Promise<string>;
+	close?: () => void;
+}
+
+/** The CLI file setup resolves its skill source from: this running file, symlinks resolved, so
+ * an npm bin link (a shim at /usr/local/bin/herald) finds the package's real dist/ and skills/. */
+function cliFileUrl(): string {
+	const entry = process.argv[1];
+	const raw = entry ?? fileURLToPath(new URL("./cli.js", import.meta.url));
+	try {
+		return realpathSync(raw);
+	} catch {
+		return raw;
+	}
+}
+
+/** Debug logging for the interactive answerer's stdin events: set HERALD_DEBUG to see them. */
+function envDebug(): boolean {
+	return process.env.HERALD_DEBUG === "1" || process.env.HERALD_DEBUG === "true";
 }

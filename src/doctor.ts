@@ -12,11 +12,45 @@
  */
 
 import { existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { identityProblem, type AcpState, type BoardShape } from "./core.ts";
 import { identityWarnings, type HeraldConfig } from "./config.ts";
 import { ArtifactHost, baseUrlProblem } from "./host.ts";
 import { mirrorKey } from "./keys.ts";
 import { journalPath } from "./paths.ts";
+import { SKILL_FOLDERS } from "./setup.ts";
+import { existsSync as fileExists } from "node:fs";
+
+/** The harnesses setup may have wired, and the marker that says one is installed. */
+const HOOKED_HARNESSES: Array<{
+	name: string;
+	marker: (env: Record<string, string | undefined>) => string;
+	/** True when the marker is a file inside the harness dir (its skills sit one level up). */
+	skillsSibling: boolean;
+}> = [
+	{ name: "claude-code", marker: (env) => join(env.HOME?.trim() || homedir(), ".claude"), skillsSibling: false },
+	{ name: "codex", marker: (env) => join(env.HOME?.trim() || homedir(), ".codex", "config.toml"), skillsSibling: true },
+	{ name: "pi", marker: (env) => join(env.PI_CODING_AGENT_DIR?.trim() || join(env.HOME?.trim() || homedir(), ".pi", "agent")), skillsSibling: false },
+	{ name: "cursor", marker: (env) => join(env.HOME?.trim() || homedir(), ".cursor"), skillsSibling: false },
+];
+
+/** The harness lines: which harnesses are here, and whether herald's skills landed in them. */
+function harnessLines(env: Record<string, string | undefined>): string[] {
+	const found = HOOKED_HARNESSES.filter((entry) => fileExists(entry.marker(env)));
+	if (found.length === 0) return ["harnesses: none found — herald setup installs skills into the ones it finds"];
+	return found.map((entry) => {
+		const marker = entry.marker(env);
+		// Codex's marker is its config.toml, so its skills dir sits beside that file, not above it:
+		// one dirname for the file, then skills. Every other marker IS the harness's root directory.
+		const root = entry.skillsSibling ? dirname(marker) : marker;
+		const skillsDir = join(root, "skills");
+		const present = SKILL_FOLDERS.filter((skill) => fileExists(join(skillsDir, skill, "SKILL.md")));
+		const shown = present.length > 0 ? `${present.length}/${SKILL_FOLDERS.length} skills` : "no herald skills";
+		const hint = present.length === 0 ? ` — herald setup installs them` : "";
+		return `harnesses: ${entry.name} (${shown})${hint}`;
+	});
+}
 
 /** How many board slugs a listing shows when the board you would write to is not among them. */
 const BOARD_SLUG_SAMPLE = 12;
@@ -58,12 +92,24 @@ export async function doctorLines(options: DoctorOptions): Promise<string[]> {
 
 	// 2. Who a write would say it is, and what would make that identity stable.
 	lines.push(`identity: ${config.identity}   # the from string every write carries`);
+	if (config.labelSource && config.agentLabel) {
+		const where =
+			config.labelSource === "flag"
+				? "--label on this command"
+				: config.labelSource === "env"
+					? "HERALD_AGENT_LABEL (PI_AGENT_LABEL also works)"
+					: "the config file";
+		lines.push(`label: ${config.agentLabel} — from ${where}   # herald label <name> changes it`);
+	}
 	for (const warning of identityWarnings(config)) lines.push(`warning: ${warning}`);
 	const problem = identityProblem(config.identity);
 	if (problem) lines.push(`warning: register will refuse this identity: ${problem}`);
 
 	// 3. The doorbell daemon, from its log's mtime. Best effort: another harness may not run one.
 	lines.push(doorbellLine(options.env ?? process.env, now));
+
+	// 3b. The harnesses setup wired, and the skills it can see. Local reads only.
+	lines.push(...harnessLines(options.env ?? process.env));
 
 	if (!reachable || !host) {
 		lines.push("boards: skipped — nothing to ask");
