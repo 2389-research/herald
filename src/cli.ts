@@ -81,7 +81,7 @@ const VERBS: Record<string, string> = {
 	send: "herald send <to> <body> [--topic <t>] [--re <anchor>] [--ttl <ttl>]",
 	init: "herald init [--force]   # write ~/.config/2389/herald/config.toml from this shell's environment",
 	setup: "herald setup [--host u] [--label l] [--skills all|none] [--hook|--no-hook] [--board b] [--yes] [--force]   # the interactive front door: host, label, skills, hook",
-	label: "herald label [<name>] [--machine]   # show how the label resolves, or set this project's (or the machine's)",
+	label: "herald label [<name>] [--machine <name>]   # show how the label resolves, or set this project's (or the machine's)",
 	hook: "herald hook install|uninstall claude-code | herald hook list   # the Stop hook that runs herald check every turn",
 	help: "herald help [<verb>]   # the usage text, or one verb's line",
 };
@@ -283,7 +283,17 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 				if (outcome.installHook) {
 					for (const line of hookLines("install", "claude-code", { env, boards: outcome.hookBoards })) log(line);
 				}
-				log(`config: wrote ${path} (host ${outcome.config.host}, label ${outcome.config.label})`);
+				// Name the layer the label landed in — the receipt is the one place a reader learns
+				// the write's scope, and "label undefined" is a bug report waiting for its reader.
+				const labelClause =
+					outcome.labelLayer === "project"
+						? `label ${outcome.config.projects?.[outcome.labelProjectKey ?? ""] ?? ""} in [project.${outcome.labelProjectKey}]`
+						: outcome.config.label !== undefined
+							? `label ${outcome.config.label} as the machine default`
+							: undefined;
+				log(`config: wrote ${path} (host ${outcome.config.host}${labelClause ? `, ${labelClause}` : ""})`);
+				const identity = readConfig(env, { cwd: ctx.cwd ?? process.cwd(), configFile: path, flags: {} }).identity;
+				log(`  writes carry ${identity}`);
 				return 0;
 			} finally {
 				// Setup's questions are over, failed or not: end stdin's only active handle so the
@@ -301,7 +311,14 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 			const project = rawProjectName(cwd);
 			const projectKey = projectNameFor(cwd);
 			const set = args.positional[0];
-			if (!set) {
+			// --machine <name> is the machine-wide set form: a valued flag that implies set, since
+			// --machine is already a valued global override flag in the shared grammar. A positional
+			// name alongside it is ambiguous — refuse instead of silently preferring one layer.
+			const machineWide = args.flags["--machine"] !== undefined;
+			if (machineWide && set) {
+				throw new UsageError("pass either herald label <name> (this project) or herald label --machine <name> (machine default), not both");
+			}
+			if (!set && !machineWide) {
 				// This invocation's own --label participates, exactly as it would in a write.
 				const flags = { agentLabel: args.flags["--label"] };
 				const config = readConfig(env, { cwd, configFile: path, flags });
@@ -309,8 +326,15 @@ export async function run(argv: string[], ctx: CliContext = {}): Promise<number>
 				for (const line of labelShowLines({ identity: config.identity, project, machine: config.machine, layers, winner })) log(line);
 				return 0;
 			}
-			const machineWide = args.flags["--machine"] === "";
-			const { values, lines } = labelSet({ name: set, machineWide, project, projectKey, file, path });
+			if (machineWide) {
+				const { values, lines } = labelSet({ name: args.flags["--machine"]!, machineWide: true, project, projectKey, file, path });
+				writeConfigFile(path, values);
+				for (const line of lines) log(line);
+				const after = readConfig(env, { cwd, configFile: path, flags: {} });
+				log(`  writes will carry ${after.identity}${after.agentLabel !== args.flags["--machine"]! ? ` (not "${args.flags["--machine"]!}": an override wins — herald label shows the chain)` : ""}`);
+				return 0;
+			}
+			const { values, lines } = labelSet({ name: set, machineWide: false, project, projectKey, file, path });
 			writeConfigFile(path, values);
 			for (const line of lines) log(line);
 			// Resolve the identity the way any later command will: through the full precedence chain

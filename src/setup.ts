@@ -9,12 +9,13 @@
  */
 
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import type { ArtifactHost } from "./host.ts";
-import { agentLabelFromEnv, hostUrlFromEnv, normalizeHostUrl } from "./config.ts";
+import { agentLabelFromEnv, hostUrlFromEnv, machineFromEnv, nonEmpty, normalizeHostUrl } from "./config.ts";
 import { baseUrlProblem } from "./host.ts";
-import { labelProblem } from "./core.ts";
+import { REGISTRY_COLLECTION, REGISTRY_SLUG } from "./keys.ts";
+import { labelProblem, MACHINE_PART } from "./core.ts";
 import type { HeraldConfigFile } from "./config-file.ts";
 
 /** A harness discovery rule: what to look for, what to call it, where its skills go. */
@@ -187,15 +188,19 @@ export function labelCandidates(options: { login?: string; project: string; seed
 	const candidates: string[] = [];
 	const fromLogin = loginPrefix(options.login);
 	if (fromLogin) candidates.push(fromLogin);
-	// The project-derived candidate: sanitized the way projectNameFor does, then made a valid
-	// label (lowercase) and capped at the label length minus the "-agent" tail it carries.
-	const projectPart = options.project.toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/^-+|-+$/g, "").slice(0, 32 - "-agent".length);
-	if (projectPart) candidates.push(`${projectPart}-agent`);
+	const projectCandidate = projectDerivedCandidate(options.project);
+	if (projectCandidate) candidates.push(projectCandidate);
 	candidates.push(...generatedLabelCandidates(options.seed));
 	return candidates.filter((candidate, index, all) => {
 		if (!viableLabel(candidate)) return false;
 		return all.indexOf(candidate) === index;
 	}).slice(0, 4);
+}
+
+/** The project-derived label candidate: `<project>-agent`, sanitized the way projectNameFor does. */
+export function projectDerivedCandidate(project: string): string | undefined {
+	const projectPart = project.toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/^-+|-+$/g, "").slice(0, 32 - "-agent".length);
+	return projectPart ? `${projectPart}-agent` : undefined;
 }
 
 /** A stable little string hash, for the generated candidates. */
@@ -218,6 +223,10 @@ export interface SetupOutcome {
 	installHook: boolean;
 	/** The harnesses whose skills were installed. */
 	installed: string[];
+	/** The layer the label was written to: the machine default, or a `[project.<key>]` section. */
+	labelLayer: "machine" | "project";
+	/** The section key when `labelLayer` is "project". */
+	labelProjectKey?: string;
 }
 
 /** A scripted prompt answerer: each question in order, answered without a TTY. May be async. */
@@ -282,9 +291,19 @@ export async function runSetup(options: {
 	const envLabel = agentLabelFromEnv(env);
 	const currentLabel = flags.label ?? envLabel ?? activeProjectLabel ?? config.label;
 	let label = currentLabel;
+	// Where the label came from decides the layer it is written to (the scope-follows-candidate
+	// rule): a login-derived or generated name belongs to the machine default — it names the
+	// operator or the agent, not a repo. A project-derived name belongs in this directory's
+	// section — an agent's project name must not leak into every other directory's identity.
+	// A flag/env value or a typed custom name is the operator's call: humans are asked, --yes
+	// takes the machine default and the receipt prints the scope.
+	let provenance: "kept" | "explicit" | "login" | "project" | "generated" | "typed" | undefined;
 	if (label && !flags.label && !envLabel) {
 		const keep = yes ? "yes" : await question(`label: keep ${label}?`, ["yes", "change"]);
 		if (keep === "change") label = undefined;
+		else provenance = "kept";
+	} else if (label) {
+		provenance = "explicit";
 	}
 	if (!label) {
 		const who = host ? await host.whoami().catch(() => undefined) : undefined;
@@ -294,18 +313,80 @@ export async function runSetup(options: {
 			seed: `${normalized}:${options.cwd}`,
 		});
 		label = await question(`label (candidates: ${candidates.join(", ")})`, candidates);
+		// Classify by value, not position: without a login the project candidate is first.
+		const generated = generatedLabelCandidates(`${normalized}:${options.cwd}`);
+		provenance =
+			label === loginPrefix(typeof who?.login === "string" ? who.login : undefined) ? "login"
+			: label === projectDerivedCandidate(projectKey) ? "project"
+			: generated.includes(label) ? "generated"
+			: "typed";
 	}
 	const labelProblemText = labelProblem(label);
 	if (labelProblemText) throw new Error(labelProblemText);
-	if (activeProjectLabel !== undefined) {
+	// A best-effort registry peek: another agent already writing under this label means two
+	// writers are indistinguishable in mirror attribution, and inbox mail lands in a shared read
+	// path. The check lives in setup (which already holds a host client); `herald label` stays
+	// offline. Warn only, never refuse: a label someone registered-and-retired may still be fine,
+	// and an unreachable host must not block setup — the catch swallows exactly that.
+	if (options.host) {
+		try {
+			const answer = await options.host.dataCollection(REGISTRY_SLUG, REGISTRY_COLLECTION, { prefix: "agent." });
+			const items = (answer as { items?: Array<{ value?: { identity?: unknown } }> }).items ?? [];
+			const machine = machineFromEnv(env) ?? config.machine ?? hostname();
+			const own = `${label}@${projectKey}@${machine}`;
+			const clash = items.find((row) => {
+				const identity = typeof row.value?.identity === "string" ? row.value.identity : "";
+				return identity.length > 0 && identity.split("@")[0] === label && identity !== own;
+			});
+			if (clash) lines.push(`warning: the label "${label}" is already registered by ${String((clash.value as { identity: unknown }).identity)} — writes under it are indistinguishable`);
+		} catch {
+			// The peek is advisory; setup proceeds without it.
+		}
+	}
+	let labelLayer: "machine" | "project";
+	if (activeProjectLabel !== undefined || provenance === "project") {
 		// The project layer is where this directory's label lives: update it (even when the value
 		// is unchanged), and leave the machine default alone — it belongs to every OTHER directory.
+		labelLayer = "project";
 		if (config.projects?.[projectKey] !== label) {
 			config.projects = { ...(config.projects ?? Object.create(null)), [projectKey]: label };
 		}
-	} else {
+	} else if (provenance === "login" || provenance === "generated" || provenance === "kept") {
+		labelLayer = "machine";
 		config.label = label;
+	} else if (yes || !options.answers) {
+		// An explicit or typed custom label, unattended: the machine default, with the scope the
+		// receipt names. --yes and the no-answerer headless path both take it — the headless
+		// contract forbids a question nobody can answer, and the scope line makes the choice
+		// visible rather than silent.
+		labelLayer = "machine";
+		config.label = label;
+	} else {
+		const scope = await question(`scope for "${label}"? (this project only, or every directory on this machine)`, ["project", "machine"]);
+		labelLayer = scope === "project" ? "project" : "machine";
+		if (scope === "project") {
+			config.projects = { ...(config.projects ?? Object.create(null)), [projectKey]: label };
+		} else {
+			config.label = label;
+		}
 	}
+	lines.push(
+		labelLayer === "project"
+			? `label: "${label}" → [project.${projectKey}] (this directory only)`
+			: `label: "${label}" → machine default (every directory on this machine; narrow one with: herald label <name>)`,
+	);
+
+	// Write the machine the way init does (env, then the existing file, then this host's name):
+	// a fresh setup user otherwise carries machineSource "hostname" and eats a "machine unset"
+	// warning on every write, forever. Clobber-safe by construction: the file spread above
+	// preserves an existing machine, and an env machine wins over the file in readConfig. The
+	// frozen-hostname trade is init's own; setup matches init rather than diverging from it.
+	const machine = machineFromEnv(env) ?? nonEmpty(config.machine) ?? hostname();
+	if (!MACHINE_PART.test(machine)) {
+		throw new Error(`the machine "${machine}" has a character an identity cannot carry; use letters, digits, dot, dash, underscore or colon`);
+	}
+	config.machine = machine;
+	lines.push(`machine: "${machine}" (${machineFromEnv(env) ? "from the environment" : nonEmpty(options.file?.machine) ? "kept from the existing file" : "derived from this host's name"})`);
 
 	// Step 3 — harness discovery and skill installs.
 	const installed: string[] = [];
@@ -339,11 +420,22 @@ export async function runSetup(options: {
 	// Step 4 — the hook offer (Claude Code only, today). An accepted offer sets installHook;
 	// the caller runs the real installer, so the offer's yes does the whole job.
 	const hookBoards = flags.boards.length > 0 ? flags.boards : ["acp-board"];
+	const claudeCodeFound = found.some(({ spec }) => spec.name === "claude-code");
 	let installHook = false;
 	if (flags.hook === true) {
+		// An explicit flag stays authoritative: a headless run may know something detection does
+		// not (a custom CLAUDE_CONFIG_DIR, a CI image).
 		installHook = true;
+	} else if (!claudeCodeFound) {
+		// Discovery ran seconds ago and reported no claude-code: never prompt about a harness it
+		// just reported absent, and never let --yes accept an offer nothing could honor.
+		lines.push("hook: skipped — no claude-code found on this machine (herald hook install claude-code adds one by hand)");
 	} else if (flags.hook !== false) {
-		const answer = yes ? "yes" : await question("install the claude-code Stop hook? (boards: " + hookBoards.join(", ") + ")", ["yes", "no"]);
+		// The hook's default is "no" for everyone: the Stop hook lives in ~/.claude/settings.json,
+		// another tool's shared state, and neither a bare Enter nor an unattended --yes should edit
+		// it without an explicit --hook. Skill folders default to "all" instead because they are
+		// additive, idempotent and reversible; this file is not.
+		const answer = yes ? "no" : await question("install the claude-code Stop hook? (boards: " + hookBoards.join(", ") + ")", ["no", "yes"]);
 		installHook = answer === "yes";
 	}
 	if (installHook) {
@@ -352,7 +444,7 @@ export async function runSetup(options: {
 		lines.push("hook: not installed — claude-code will not hear the board without it");
 	}
 
-	return { lines, config, hookBoards, installHook, installed };
+	return { lines, config, hookBoards, installHook, installed, labelLayer, labelProjectKey: labelLayer === "project" ? projectKey : undefined };
 }
 
 /**
@@ -363,10 +455,10 @@ function promptOf(answers: Answers | undefined, yesAll: boolean): (question: str
 	// --yes wins over the answerer: the documented no-prompt behavior holds in a terminal too.
 	if (yesAll) return (_text, options) => options[0]!;
 	if (answers) {
-		return (text, options) => {
-			process.stdout.write(`${text}: `);
-			return answers(text, options);
-		};
+		// The answerer writes the prompt (with the default hint that makes Enter meaningful);
+		// writing it here too printed every question twice in a real terminal. The text itself
+		// still flows through: it is what the headless error names and what test answerers key on.
+		return (text, options) => answers(text, options);
 	}
 	return (text) => {
 		throw new Error(`herald setup needs an answer to "${text}" — pass the flag that names it, or run setup where a human can answer`);

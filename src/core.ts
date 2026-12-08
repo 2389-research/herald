@@ -241,6 +241,9 @@ export function labelProblem(label: string): string | undefined {
 	return `the label "${label}" must be lowercase [a-z0-9._-], 32 characters max`;
 }
 
+/** The characters a machine part may carry, so the identity it joins stays a key the host mints. */
+export const MACHINE_PART = /^[A-Za-z0-9._:-]+$/;
+
 /**
  * Why `identity` is not one Herald can register, or `undefined` when it is one. A label is the
  * host's validated flat field (lowercase, [a-z0-9._-], 32 max); every part must survive the

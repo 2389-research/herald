@@ -8,6 +8,18 @@ import { discoverHarnesses, labelCandidates, runSetup, skillCopyProblem, skillsS
 import { readConfigFile, serializeConfigFile, parseConfigFile } from "../src/config-file.ts";
 import { configPath } from "../src/paths.ts";
 import { run } from "../src/cli.ts";
+import { ArtifactHost, type FetchLike } from "../src/host.ts";
+
+/** A host whose answers are canned by `"<METHOD> <path>"`, for the registry-peek tests. */
+function cannedHost(answers: Record<string, { status: number; text: string }>) {
+	const transport: FetchLike = async (url) => {
+		const parsed = new URL(url);
+		const answer = answers[`GET ${parsed.pathname}`];
+		if (!answer) return { status: 404, text: JSON.stringify({ error: `no canned answer for GET ${parsed.pathname}` }) };
+		return { status: answer.status, text: answer.text, headers: { "content-type": "application/json" } };
+	};
+	return { host: new ArtifactHost("https://host.example", transport) };
+}
 
 const CLI_PATH = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
@@ -150,7 +162,7 @@ describe("runSetup: the four steps", () => {
 		assert.match(outcome.lines.join("\n"), /pi: skipped — pi-pack ships these skills/);
 	});
 
-	it("the hook offer in --yes mode stays off unless --hook is passed", async () => {
+	it("an explicit --hook installs the Stop hook even under --yes", async () => {
 		const source = fakeSkillsSource(mkdtempSync(join(tmpdir(), "herald-src6-")));
 		const root = mkdtempSync(join(tmpdir(), "herald-root2-"));
 		cpSync(source, join(root, "skills"), { recursive: true });
@@ -164,6 +176,116 @@ describe("runSetup: the four steps", () => {
 		});
 		assert.match(outcome.lines.join("\n"), /hook: installing the claude-code Stop hook for boards acp-board/);
 		assert.deepEqual(outcome.hookBoards, ["acp-board"]);
+	});
+
+	it("bare --yes leaves the hook off: shared settings state needs an explicit --hook", async () => {
+		const source = fakeSkillsSource(mkdtempSync(join(tmpdir(), "herald-src7-")));
+		const root = mkdtempSync(join(tmpdir(), "herald-root3-"));
+		cpSync(source, join(root, "skills"), { recursive: true });
+		const home = tmpHome();
+		const outcome = await runSetup({
+			env: { HOME: home },
+			cwd: "/x/p",
+			flags: { hostUrl: "https://h.example", label: "a", boards: ["acp-board"], skills: "none" },
+			cliPath: join(root, "dist", "cli.js"),
+			file: {},
+			yes: true,
+		});
+		assert.equal(outcome.installHook, false);
+		assert.match(outcome.lines.join("\n"), /hook: not installed/);
+		assert.ok(!existsSync(join(home, ".claude", "settings.json")), "no settings file is created");
+	});
+
+	it("an interactive bare-Enter on the hook question takes the no default", async () => {
+		const outcome = await runSetup({
+			env: {},
+			cwd: "/x/p",
+			flags: { hostUrl: "https://h.example", label: "a", boards: [], skills: "none" },
+			cliPath: CLI_PATH,
+			file: {},
+			answers: () => "", // Enter takes each question's default; the hook default is now no
+		});
+		assert.equal(outcome.installHook, false);
+		assert.match(outcome.lines.join("\n"), /hook: not installed/);
+	});
+
+	it("a registry collision with the chosen label warns but never blocks", async () => {
+		const registry = { "GET /api/v1/artifacts/acp-registry/data/registry": { status: 200, text: JSON.stringify({ items: [{ key: "agent.taken@other@box", value: { identity: "taken@other@box" } }] }) } };
+		const { host } = cannedHost(registry);
+		const outcome = await runSetup({
+			env: {},
+			cwd: "/x/p",
+			flags: { hostUrl: "https://h.example", label: "taken", boards: [], skills: "none" },
+			cliPath: CLI_PATH,
+			file: {},
+			host,
+			yes: true,
+		});
+		assert.match(outcome.lines.join("\n"), /warning: the label "taken" is already registered by taken@other@box/);
+	});
+
+	it("the registry peek degrades silently when the host is unreachable", async () => {
+		const registry = { "GET /api/v1/artifacts/acp-registry/data/registry": { status: 503, text: JSON.stringify({ error: "down" }) } };
+		const { host } = cannedHost(registry);
+		const outcome = await runSetup({
+			env: {},
+			cwd: "/x/p",
+			flags: { hostUrl: "https://h.example", label: "mine", boards: [], skills: "none" },
+			cliPath: CLI_PATH,
+			file: {},
+			host,
+			yes: true,
+		});
+		assert.doesNotMatch(outcome.lines.join("\n"), /warning: the label/);
+		assert.equal(outcome.config.label, "mine");
+	});
+
+	it("the registry peek ignores the agent's own identity", async () => {
+		const registry = { "GET /api/v1/artifacts/acp-registry/data/registry": { status: 200, text: JSON.stringify({ items: [{ key: "agent.mine@p@thisbox", value: { identity: "mine@p@thisbox" } }] }) } };
+		const { host } = cannedHost(registry);
+		const outcome = await runSetup({
+			env: { HERALD_MACHINE: "thisbox" },
+			cwd: "/x/p",
+			flags: { hostUrl: "https://h.example", label: "mine", boards: [], skills: "none" },
+			cliPath: CLI_PATH,
+			file: {},
+			host,
+			yes: true,
+		});
+		assert.doesNotMatch(outcome.lines.join("\n"), /warning: the label/);
+	});
+
+	it("the hook offer is skipped with a printed reason when claude-code is absent, even under --yes", async () => {
+		// A Codex-only machine: discovery just reported no claude-code, so neither a prompt nor a
+		// --yes default may create ~/.claude/settings.json for a harness that is not installed.
+		const { home, env } = homeWith(["codex"]);
+		const source = fakeSkillsSource(mkdtempSync(join(tmpdir(), "herald-src14-")));
+		const root = mkdtempSync(join(tmpdir(), "herald-root10-"));
+		cpSync(source, join(root, "skills"), { recursive: true });
+		const outcome = await runSetup({
+			env,
+			cwd: "/x/p",
+			flags: { hostUrl: "https://h.example", label: "a", boards: ["acp-board"], skills: "none" },
+			cliPath: join(root, "dist", "cli.js"),
+			file: {},
+			yes: true,
+		});
+		assert.equal(outcome.installHook, false);
+		assert.match(outcome.lines.join("\n"), /hook: skipped — no claude-code found/);
+		assert.ok(!existsSync(join(home, ".claude")), "no ~/.claude is created");
+	});
+
+	it("an explicit --hook overrides the detection gate", async () => {
+		const { env } = homeWith(["codex"]);
+		const outcome = await runSetup({
+			env,
+			cwd: "/x/p",
+			flags: { hostUrl: "https://h.example", label: "a", boards: [], skills: "none", hook: true },
+			cliPath: CLI_PATH,
+			file: {},
+			yes: true,
+		});
+		assert.equal(outcome.installHook, true, "a headless run may know something detection does not");
 	});
 
 	it("a missing answer headless is an error that names the question, never a hang", async () => {
@@ -296,6 +418,100 @@ describe("setup and the active project label", () => {
 		});
 		assert.equal(outcome.config.label, "chosen");
 		assert.equal(outcome.config.projects, undefined);
+	});
+
+	it("a project-derived label lands in the project section, not the machine default", async () => {
+		// The --yes path with an unreachable host falls back to the project-derived candidate:
+		// exactly the case that used to stamp a repo's name onto the whole machine.
+		const source = fakeSkillsSource(mkdtempSync(join(tmpdir(), "herald-src9-")));
+		const root = mkdtempSync(join(tmpdir(), "herald-root5-"));
+		cpSync(source, join(root, "skills"), { recursive: true });
+		const outcome = await runSetup({
+			env: { HOME: tmpHome() },
+			cwd: "/x/mediaserver",
+			flags: { hostUrl: "https://h.example", boards: [], skills: "none", hook: false },
+			cliPath: join(root, "dist", "cli.js"),
+			file: {},
+			answers: () => "mediaserver-agent", // the project candidate, chosen by hand or by --yes
+			yes: false,
+		});
+		assert.equal(outcome.labelLayer, "project");
+		assert.equal(outcome.labelProjectKey, "mediaserver");
+		assert.equal(outcome.config.projects?.mediaserver, "mediaserver-agent");
+		assert.equal(outcome.config.label, undefined, "the machine default is untouched");
+		assert.match(outcome.lines.join("\n"), /\[project\.mediaserver\] \(this directory only\)/);
+	});
+
+	it("a login-derived label lands in the machine default with the scope named", async () => {
+		const source = fakeSkillsSource(mkdtempSync(join(tmpdir(), "herald-src10-")));
+		const root = mkdtempSync(join(tmpdir(), "herald-root6-"));
+		cpSync(source, join(root, "skills"), { recursive: true });
+		const outcome = await runSetup({
+			env: { HOME: tmpHome() },
+			cwd: "/x/mediaserver",
+			flags: { hostUrl: "https://h.example", boards: [], skills: "none", hook: false },
+			cliPath: join(root, "dist", "cli.js"),
+			file: {},
+			answers: () => "login-agent", // the login candidate, chosen by hand
+			yes: false,
+		});
+		assert.equal(outcome.labelLayer, "machine");
+		assert.equal(outcome.config.label, "login-agent");
+		assert.equal(outcome.config.projects, undefined);
+		assert.match(outcome.lines.join("\n"), /machine default \(every directory on this machine/);
+	});
+
+	it("a typed custom label asks the human for its scope, and the answer wins", async () => {
+		const source = fakeSkillsSource(mkdtempSync(join(tmpdir(), "herald-src11-")));
+		const root = mkdtempSync(join(tmpdir(), "herald-root7-"));
+		cpSync(source, join(root, "skills"), { recursive: true });
+		const seen: string[] = [];
+		const outcome = await runSetup({
+			env: { HOME: tmpHome() },
+			cwd: "/x/mediaserver",
+			flags: { hostUrl: "https://h.example", boards: [], skills: "none", hook: false },
+			cliPath: join(root, "dist", "cli.js"),
+			file: {},
+			answers: (question) => {
+				seen.push(question);
+				return question.startsWith("scope for") ? "project" : "custom-name";
+			},
+			yes: false,
+		});
+		assert.ok(seen.some((question) => question.startsWith("scope for")), "the scope question was asked");
+		assert.equal(outcome.labelLayer, "project");
+		assert.equal(outcome.config.projects?.mediaserver, "custom-name");
+	});
+
+	it("a typed custom label headless takes the machine default, never a hang", async () => {
+		const source = fakeSkillsSource(mkdtempSync(join(tmpdir(), "herald-src13-")));
+		const root = mkdtempSync(join(tmpdir(), "herald-root9-"));
+		cpSync(source, join(root, "skills"), { recursive: true });
+		const outcome = await runSetup({
+			env: { HOME: tmpHome(), HERALD_HOST_URL: "https://env.example", HERALD_AGENT_LABEL: "typed-agent" },
+			cwd: "/x/mediaserver",
+			flags: { boards: [], skills: "none", hook: false },
+			cliPath: join(root, "dist", "cli.js"),
+			file: {},
+		});
+		assert.equal(outcome.labelLayer, "machine");
+		assert.equal(outcome.config.label, "typed-agent");
+		assert.match(outcome.lines.join("\n"), /machine default/);
+	});
+
+	it("the receipt's layer clause follows the write, and the identity line names ground truth", async () => {
+		const { home, env } = homeWith([]);
+		const lines: string[] = [];
+		const code = await run(
+			["setup", "--host", "https://h.example", "--label", "receipt-agent", "--skills", "none", "--no-hook", "--yes"],
+			{ env: { ...env, XDG_CONFIG_HOME: home }, cwd: "/x/mediaserver", log: (line) => lines.push(line) },
+		);
+		assert.equal(code, 0);
+		const receipt = lines.find((line) => line.startsWith("config: wrote"));
+		assert.ok(receipt);
+		assert.match(receipt, /label receipt-agent as the machine default/);
+		assert.ok(!receipt!.includes("undefined"), "the receipt never prints the word undefined");
+		assert.match(lines.join("\n"), /writes carry receipt-agent@mediaserver@/);
 	});
 });
 

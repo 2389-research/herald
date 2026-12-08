@@ -28,7 +28,10 @@ const KEYS = ["host", "label", "machine"] as const;
 
 /** A section header: `[project.<key>]`, one project per section. The key is projectNameFor's
  * reversible encoding, so percent escapes belong to the charset a header may carry. */
-const PROJECT_LINE = /^\[project\.([A-Za-z0-9._% -]*)\][ \t]*$/;
+// The image of the section-key encoder (percentEncodeProject): letters, digits, dot, dash,
+// underscore, or a %XX escape. The encoder never emits a literal space, so a hand-written
+// `[project.my repo]` is refused, not stored as a key that matches no directory forever.
+const PROJECT_LINE = /^\[project\.((?:[A-Za-z0-9._-]|%[0-9A-Fa-f]{2})+)\][ \t]*$/;
 
 /** A file Herald will not read or write, with the path (and line) the user has to fix. */
 export class ConfigFileError extends Error {
@@ -64,6 +67,13 @@ export function parseConfigFile(text: string, path: string): HeraldConfigFile {
 			}
 			seenProjects.add(project);
 			continue;
+		}
+		if (line.startsWith("[project.")) {
+			// A near-miss project header gets its own error: the section shape is right, the key is
+			// not. Name the charset and the fix, or the reader writes another dead section.
+			throw new ConfigFileError(
+				`${where}: "${line}" — a project key carries only letters, digits, dot, dash, underscore, or a %XX escape (a space encodes as %20); run herald label inside the directory and it writes the right key`,
+			);
 		}
 		if (line.startsWith("[")) {
 			throw new ConfigFileError(

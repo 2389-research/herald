@@ -245,6 +245,25 @@ describe("the config file: project label sections", () => {
 		assert.deepEqual(values, { host: "https://h.example" });
 	});
 
+	it("refuses a project key outside the encoder's image, naming the fix", () => {
+		// The encoder never emits a literal space or a malformed escape: storing such a key would
+		// be a silent no-op section that matches no directory, forever.
+		assert.throws(
+			() => parseConfigFile('[project.my repo]\nlabel = "x"\n', "/x"),
+			/a project key carries only letters, digits, dot, dash, underscore, or a %XX escape/,
+		);
+		assert.throws(() => parseConfigFile('[project.%ZZ]\nlabel = "x"\n', "/x"), /%XX escape/);
+		assert.throws(() => parseConfigFile('[project.%2G]\nlabel = "x"\n', "/x"), /%XX escape/);
+		assert.throws(() => parseConfigFile('[project.]\nlabel = "x"\n', "/x"), /project key/);
+	});
+
+	it("still accepts every key the encoder emits", () => {
+		for (const key of ["newrepo", "my%20repo", "c%2B%2B", "a.b-c_d"]) {
+			const values = parseConfigFile(`[project.${key}]\nlabel = "x"\n`, "/x");
+			assert.equal(values.projects?.[key], "x");
+		}
+	});
+
 	it("refuses a key a project section does not carry, and a label set twice there", () => {
 		assert.throws(() => parseConfigFile('[project.a]\nhost = "https://h.example"\n', "/x"), /a \[project\.\*\] section carries only "label"/);
 		assert.throws(() => parseConfigFile('[project.a]\nlabel = "x"\nlabel = "y"\n', "/x"), /label" is set twice in \[project\.a\]/);

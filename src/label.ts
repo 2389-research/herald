@@ -5,8 +5,9 @@
  * The read side re-walks the same precedence chain `readConfig` walks (flag, env, this
  * project's [project.<dir>] label, the machine default) and names each layer it passed, so a
  * surprising identity is diagnosable in one command. The write side edits the config file's
- * project section (or the machine default), refusing a label the host would reject and warning
- * on a registry collision it can see.
+ * project section (or the machine default), refusing a label the host would reject. Collision
+ * detection against the registry lives in `herald setup` (the only path that holds a host
+ * client); this verb stays offline by design.
  */
 
 import { agentLabelFromEnv, nonEmpty, type HeraldConfigFile } from "./config-deps.ts";

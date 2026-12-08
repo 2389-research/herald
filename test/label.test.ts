@@ -127,6 +127,28 @@ describe("the label verb, end to end", () => {
 		assert.equal(code, 1);
 		assert.match(lines.join("\n"), /lowercase/);
 	});
+
+	it("--machine <name> sets the machine default (valued flag implies set)", async () => {
+		const home = tmpHome();
+		writeConfig(home, '[project.other]\nlabel = "kept"\n');
+		const lines: string[] = [];
+		const code = await run(["label", "--machine", "box-agent"], { env: { XDG_CONFIG_HOME: home }, cwd: CWD, log: (line) => lines.push(line) });
+		assert.equal(code, 0);
+		assert.match(lines[0]!, /machine default to "box-agent"/);
+		const file = parseConfigFile(readFileSync(fileIn(home), "utf8"), "written");
+		assert.equal(file.label, "box-agent");
+		assert.deepEqual({ ...file.projects }, { other: "kept" }, "no project section is touched");
+	});
+
+	it("refuses a positional name and --machine <name> together", async () => {
+		const home = tmpHome();
+		const lines: string[] = [];
+		const code = await run(["label", "mine", "--machine", "theirs"], { env: { XDG_CONFIG_HOME: home }, cwd: CWD, log: (line) => lines.push(line) });
+		assert.equal(code, 1);
+		assert.match(lines.join("\n"), /not both/);
+		const file = readConfigFile(fileIn(home));
+		assert.equal(file.label, undefined, "nothing was written");
+	});
 });
 
 it("the show path honors --label on this invocation", async () => {
