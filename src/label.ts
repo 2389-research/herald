@@ -9,7 +9,7 @@
  * on a registry collision it can see.
  */
 
-import { agentLabelFromEnv, type HeraldConfigFile } from "./config-deps.ts";
+import { agentLabelFromEnv, nonEmpty, type HeraldConfigFile } from "./config-deps.ts";
 import { projectNameFor } from "./setup.ts";
 
 import type { ConfigSource } from "./config.ts";
@@ -45,12 +45,14 @@ export function labelLayers(options: {
 		},
 		{
 			source: "file",
-			value: options.file.projects?.[projectKey],
+			// The diagnostic walks the same values readConfig consumes: blank counts as unset and
+			// nonblank values are trimmed, so the chain and the identity always agree.
+			value: nonEmpty(options.file.projects?.[projectKey]),
 			detail: `[project.${projectKey}] in the config file (this directory only)`,
 		},
 		{
 			source: "file",
-			value: options.file.label,
+			value: nonEmpty(options.file.label),
 			detail: "label in the config file (this machine's default)",
 		},
 	];

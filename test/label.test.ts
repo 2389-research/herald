@@ -137,3 +137,11 @@ it("the show path honors --label on this invocation", async () => {
 	assert.match(lines.join("\n"), /label: flag-agent/);
 	assert.match(lines.join("\n"), /identity: flag-agent@herald@/);
 });
+
+it("a blank file value counts as unset: the machine default wins the chain", async () => {
+	const home = tmpHome();
+	writeConfig(home, 'label = "machine-label"\n[project.herald]\nlabel = "   "\n');
+	const lines: string[] = [];
+	await run(["label"], { env: { XDG_CONFIG_HOME: home }, cwd: CWD, log: (line) => lines.push(line) });
+	assert.match(lines.join("\n"), /label: machine-label/);
+});

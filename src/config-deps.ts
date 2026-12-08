@@ -3,5 +3,5 @@
  * module's import list names exactly what it consumes of the config layer, and a test can stub
  * the file layer without reaching into config.ts's internals.
  */
-export { agentLabelFromEnv } from "./config.ts";
+export { agentLabelFromEnv, nonEmpty } from "./config.ts";
 export type { HeraldConfigFile } from "./config-file.ts";
