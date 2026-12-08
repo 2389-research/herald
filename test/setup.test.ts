@@ -398,3 +398,9 @@ it("the encoding is reversible: no two directories share a key", () => {
 	assert.notEqual(projectNameFor("†"), projectNameFor(" 20"));
 	assert.equal(projectNameFor("c++"), "c%2B%2B", "existing keys unchanged");
 });
+
+it("supplementary Unicode code points encode whole, not per surrogate", () => {
+	assert.equal(projectNameFor("repo-😀"), "repo-%F0%9F%98%80");
+	assert.equal(projectNameFor("repo-🚀"), "repo-%F0%9F%9A%80");
+	assert.notEqual(projectNameFor("repo-😀"), projectNameFor("repo-🚀"), "two emoji, two keys");
+});

@@ -138,17 +138,15 @@ export function rawProjectName(cwdOrName: string): string {
 }
 
 function percentEncodeProject(name: string): string {
-	// Percent-encoded UTF-8 bytes, with literal `%` escaped first: a reversible encoding whose
-	// images never collide (a space followed by "20" cannot equal an encoded U+2020).
-	return (
-		name
-			.replace(/%/g, "%25")
-			.replace(/([^%A-Za-z0-9._-])/g, (_, char: string) =>
-				Array.from(Buffer.from(char, "utf8"))
-					.map((byte) => `%${byte.toString(16).toUpperCase().padStart(2, "0")}`)
-					.join(""),
-			) || "herald"
-	);
+	// Percent-encoded UTF-8 bytes, byte by byte: safe ASCII rides through, everything else (any
+	// byte of any code point, including 4-byte emoji) becomes two hex digits. Literal `%` has no
+	// safe form, so it encodes to %25 like any other byte — reversible, no two names share a key.
+	let out = "";
+	for (const byte of Buffer.from(name, "utf8")) {
+		const ch = String.fromCharCode(byte);
+		out += byte < 0x80 && /[A-Za-z0-9._-]/.test(ch) ? ch : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+	}
+	return out || "herald";
 }
 
 /** One skill copy: the lines to print. Existing identical copies renew silently. */
