@@ -138,7 +138,17 @@ export function rawProjectName(cwdOrName: string): string {
 }
 
 function percentEncodeProject(name: string): string {
-	return name.replace(/([^A-Za-z0-9._-])/g, (_, char: string) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`) || "herald";
+	// Percent-encoded UTF-8 bytes, with literal `%` escaped first: a reversible encoding whose
+	// images never collide (a space followed by "20" cannot equal an encoded U+2020).
+	return (
+		name
+			.replace(/%/g, "%25")
+			.replace(/([^%A-Za-z0-9._-])/g, (_, char: string) =>
+				Array.from(Buffer.from(char, "utf8"))
+					.map((byte) => `%${byte.toString(16).toUpperCase().padStart(2, "0")}`)
+					.join(""),
+			) || "herald"
+	);
 }
 
 /** One skill copy: the lines to print. Existing identical copies renew silently. */

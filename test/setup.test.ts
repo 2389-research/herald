@@ -369,12 +369,12 @@ it("a blank host variable counts as unset, so the file's host survives --yes", a
 	const outcome = await runSetup({
 		env: { HOME: tmpHome(), HERALD_HOST_URL: "  ", ARTIFACT_HOST_URL: "" },
 		cwd: "/x/p",
-		flags: { hostUrl: "https://flag.example", label: "a", boards: [], skills: "none", hook: false },
+		flags: { label: "a", boards: [], skills: "none", hook: false },
 		cliPath: join(root, "dist", "cli.js"),
 		file: { host: "https://file.example" },
 		yes: true,
 	});
-	assert.equal(outcome.config.host, "https://flag.example");
+	assert.equal(outcome.config.host, "https://file.example", "the saved host survived blank env values");
 });
 
 it("an environment-provided host satisfies setup headless with no --yes", async () => {
@@ -389,4 +389,12 @@ it("an environment-provided host satisfies setup headless with no --yes", async 
 		file: {},
 	});
 	assert.equal(outcome.config.host, "https://env.example");
+});
+
+it("the encoding is reversible: no two directories share a key", () => {
+	assert.equal(projectNameFor("†"), "%E2%80%A0", "multi-byte UTF-8 encodes per byte");
+	assert.equal(projectNameFor(" 20"), "%2020", "space encodes to %20; '†' encodes to %E2%80%A0 — the images never collide");
+	assert.equal(projectNameFor("%"), "%25");
+	assert.notEqual(projectNameFor("†"), projectNameFor(" 20"));
+	assert.equal(projectNameFor("c++"), "c%2B%2B", "existing keys unchanged");
 });
